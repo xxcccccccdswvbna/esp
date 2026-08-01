@@ -40,19 +40,22 @@ jobs:
 
 
 
-      - name: 检测 YAML 修改
+      - name: 检测 YAML
 
         id: changed
 
         run: |
 
+
           FILES=$(git diff --name-only HEAD^ HEAD \
           | grep '\.yaml$' \
-          | jq -R -s -c 'split("\n")[:-1]')
+          | jq -R -s -c 'split("\n")[:-1]' )
 
 
           if [ -z "$FILES" ]; then
+
             FILES="[]"
+
           fi
 
 
@@ -99,9 +102,10 @@ jobs:
 
 
 
-      # ==============================
+
+      # =============================
       # 自动注入版本信息
-      # ==============================
+      # =============================
 
       - name: 注入编译时间和版本
 
@@ -113,6 +117,7 @@ jobs:
 
 
           TIME=$(date +"%Y-%m-%d %H:%M:%S")
+
 
           TIME_FILE=$(date +"%Y%m%d-%H%M%S")
 
@@ -130,12 +135,14 @@ jobs:
 
 
 
+
           python3 <<EOF
 
           import yaml
 
 
           file="${{ matrix.yaml }}"
+
 
 
           with open(file,"r",encoding="utf-8") as f:
@@ -150,8 +157,6 @@ jobs:
 
 
 
-          # 自动添加 substitutions
-
           if "substitutions" not in data:
 
               data["substitutions"]={}
@@ -161,40 +166,6 @@ jobs:
           data["substitutions"]["build_time"]="$TIME"
 
           data["substitutions"]["firmware_version"]="$VERSION"
-
-
-
-
-
-          # 自动添加 esphome 信息
-
-          if "esphome" in data:
-
-
-              if "comment" not in data["esphome"]:
-
-                  data["esphome"]["comment"] = (
-                      "ESPHome ${firmware_version} "
-                      "Build ${build_time}"
-                  )
-
-
-
-              if "project" not in data["esphome"]:
-
-                  name=data["esphome"].get(
-                      "name",
-                      "unknown"
-                  )
-
-
-                  data["esphome"]["project"]={
-
-                      "name": "HA-DIYer."+name,
-
-                      "version": "${firmware_version}"
-
-                  }
 
 
 
@@ -224,9 +195,9 @@ jobs:
 
 
 
-      # ==============================
+      # =============================
       # 编译 ESPHome
-      # ==============================
+      # =============================
 
 
       - name: 编译 ESPHome
@@ -246,10 +217,9 @@ jobs:
 
 
 
-
-      # ==============================
-      # 设备名称
-      # ==============================
+      # =============================
+      # 获取设备名称
+      # =============================
 
 
       - name: 获取设备名称
@@ -272,88 +242,109 @@ jobs:
 
 
 
-
-      # ==============================
+      # =============================
       # 整理固件
-      # ==============================
+      # =============================
 
 
-      - name: 整理 OTA Factory
+      - name: 整理固件
 
 
         run: |
 
 
-          mkdir release
-
-
-
-          OTA=$(find .esphome/build -name "*ota.bin" | head -1)
-
-
-          FACTORY=$(find .esphome/build -name "*factory.bin" | head -1)
-
-
-
-          if [ -z "$OTA" ]; then
-
-            echo "OTA不存在"
-
-            find .esphome/build -name "*.bin"
-
-            exit 1
-
-          fi
-
-
-
-          if [ -z "$FACTORY" ]; then
-
-            echo "Factory不存在"
-
-            find .esphome/build -name "*.bin"
-
-            exit 1
-
-          fi
-
-
+          mkdir -p release
 
 
 
           NAME="${{ steps.info.outputs.name }}"
 
+
           VER="${{ steps.version.outputs.version }}"
+
 
           TIME="${{ steps.version.outputs.time_file }}"
 
 
 
 
+          FIRMWARE=$(find .esphome/build -name "firmware.bin" | head -1)
+
+
+          OTA=$(find .esphome/build -name "firmware.ota.bin" | head -1)
+
+
+
+
+
+          echo "firmware:"
+          echo "$FIRMWARE"
+
+
+          echo "ota:"
+          echo "$OTA"
+
+
+
+
+
+
+          if [ -z "$FIRMWARE" ]; then
+
+            echo "❌ firmware.bin 不存在"
+
+            find .esphome/build -name "*.bin"
+
+            exit 1
+
+          fi
+
+
+
+
+          if [ -z "$OTA" ]; then
+
+            echo "❌ firmware.ota.bin 不存在"
+
+            find .esphome/build -name "*.bin"
+
+            exit 1
+
+          fi
+
+
+
+
+
+          cp "$FIRMWARE" \
+          "release/${NAME}-v${VER}-firmware-${TIME}.bin"
+
+
+
+
 
           cp "$OTA" \
-
-          release/${NAME}-v${VER}-ota-${TIME}.bin
-
+          "release/${NAME}-v${VER}-ota-${TIME}.bin"
 
 
 
 
-          cp "$FACTORY" \
 
-          release/${NAME}-v${VER}-factory-${TIME}.bin
+          ls -lh release
 
 
 
 
 
 
-      # ==============================
-      # Artifact
-      # ==============================
 
 
-      - name: 保存固件
+      # =============================
+      # 保存 Artifact
+      # =============================
+
+
+      - name: 上传固件
 
 
         uses: actions/upload-artifact@v4
@@ -376,10 +367,9 @@ jobs:
 
 
 
-
-      # ==============================
-      # Release
-      # ==============================
+      # =============================
+      # 发布 Release
+      # =============================
 
 
       - name: 发布 Release
@@ -401,46 +391,88 @@ jobs:
 
 
 
+
           name:
 
             ESPHome ${{ steps.info.outputs.name }} ${{ steps.version.outputs.version }}
 
 
 
+
+
+
           body: |
 
-            ESPHome 自动编译
+            # ESPHome 自动编译固件
 
 
-            设备:
+            ## 设备
 
             ${{ steps.info.outputs.name }}
 
 
-            版本:
+
+            ## 版本
 
             ${{ steps.version.outputs.version }}
 
 
-            编译时间:
+
+            ## 编译时间
 
             ${{ steps.version.outputs.time }}
 
 
 
-            包含:
+            ## 固件说明
 
-            - OTA 固件
 
-            - Factory 固件
+            ### firmware.bin
+
+            ✅ 首次烧录 / 救砖使用
+
+
+            适用于:
+
+            - ESP32首次刷机
+
+            - ESP8266首次刷机
+
+            - 设备恢复
+
+
+
+            ---
+
+
+            ### ota.bin
+
+            ✅ ESPHome OTA升级使用
+
+
+            适用于:
+
+            - 已连接 Home Assistant 的设备升级
+
+            - 无需USB重新烧录
+
+
+
+
+            ## 文件列表
+
+            - firmware.bin
+            - ota.bin
+
 
 
 
           files: |
 
+            release/*firmware*.bin
+
             release/*ota*.bin
 
-            release/*factory*.bin
 
 
 
