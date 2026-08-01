@@ -249,43 +249,27 @@ jobs:
 
       - name: 整理固件
 
-
         run: |
-
 
           mkdir -p release
 
 
-
           NAME="${{ steps.info.outputs.name }}"
-
-
           VER="${{ steps.version.outputs.version }}"
-
-
           TIME="${{ steps.version.outputs.time_file }}"
-
-
 
 
           FIRMWARE=$(find .esphome/build -name "firmware.bin" | head -1)
 
-
           OTA=$(find .esphome/build -name "firmware.ota.bin" | head -1)
-
-
 
 
 
           echo "firmware:"
           echo "$FIRMWARE"
 
-
           echo "ota:"
           echo "$OTA"
-
-
-
 
 
 
@@ -301,7 +285,6 @@ jobs:
 
 
 
-
           if [ -z "$OTA" ]; then
 
             echo "❌ firmware.ota.bin 不存在"
@@ -314,24 +297,14 @@ jobs:
 
 
 
+          cp "$FIRMWARE" "release/${NAME}-v${VER}-firmware-${TIME}.bin"
 
-
-          cp "$FIRMWARE" \
-          "release/${NAME}-v${VER}-firmware-${TIME}.bin"
-
-
+          cp "$OTA" "release/${NAME}-v${VER}-ota-${TIME}.bin"
 
 
 
-          cp "$OTA" \
-          "release/${NAME}-v${VER}-ota-${TIME}.bin"
-
-
-
-
-
+          echo "生成文件:"
           ls -lh release
-
 
 
 
