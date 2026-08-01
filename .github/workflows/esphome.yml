@@ -9,6 +9,7 @@ on:
       - "**/*.yaml"
 
 
+
 permissions:
   contents: write
 
@@ -39,28 +40,24 @@ jobs:
 
 
 
-      - name: 检测修改 YAML
+      - name: 检测 YAML 修改
 
         id: changed
 
         run: |
 
-
           FILES=$(git diff --name-only HEAD^ HEAD \
           | grep '\.yaml$' \
-          | jq -R -s -c 'split("\n")[:-1]' )
-
+          | jq -R -s -c 'split("\n")[:-1]')
 
 
           if [ -z "$FILES" ]; then
-
             FILES="[]"
-
           fi
 
 
-
           echo "files=$FILES" >> $GITHUB_OUTPUT
+
 
 
 
@@ -85,7 +82,10 @@ jobs:
 
       matrix:
 
+
         yaml: ${{ fromJson(needs.detect.outputs.files) }}
+
+
 
 
 
@@ -93,54 +93,141 @@ jobs:
     steps:
 
 
-
       - uses: actions/checkout@v4
 
 
 
 
-      # ===============================
-      # 生成版本信息
-      # ===============================
 
-      - name: 注入版本和编译时间
+      # ==============================
+      # 自动注入版本信息
+      # ==============================
+
+      - name: 注入编译时间和版本
+
 
         id: version
+
 
         run: |
 
 
           TIME=$(date +"%Y-%m-%d %H:%M:%S")
 
+          TIME_FILE=$(date +"%Y%m%d-%H%M%S")
+
 
           VERSION="1.0.${{ github.run_number }}"
 
 
+
           echo "time=$TIME" >> $GITHUB_OUTPUT
 
+          echo "time_file=$TIME_FILE" >> $GITHUB_OUTPUT
 
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
 
 
-          sed -i \
-          "s/build_time: \"unknown\"/build_time: \"$TIME\"/" \
-          ${{ matrix.yaml }}
+
+          python3 <<EOF
+
+          import yaml
+
+
+          file="${{ matrix.yaml }}"
+
+
+          with open(file,"r",encoding="utf-8") as f:
+
+              data=yaml.safe_load(f)
 
 
 
-          sed -i \
-          "s/firmware_version: \"1.0.0\"/firmware_version: \"$VERSION\"/" \
-          ${{ matrix.yaml }}
+          if data is None:
+
+              data={}
+
+
+
+          # 自动添加 substitutions
+
+          if "substitutions" not in data:
+
+              data["substitutions"]={}
+
+
+
+          data["substitutions"]["build_time"]="$TIME"
+
+          data["substitutions"]["firmware_version"]="$VERSION"
+
+
+
+
+
+          # 自动添加 esphome 信息
+
+          if "esphome" in data:
+
+
+              if "comment" not in data["esphome"]:
+
+                  data["esphome"]["comment"] = (
+                      "ESPHome ${firmware_version} "
+                      "Build ${build_time}"
+                  )
+
+
+
+              if "project" not in data["esphome"]:
+
+                  name=data["esphome"].get(
+                      "name",
+                      "unknown"
+                  )
+
+
+                  data["esphome"]["project"]={
+
+                      "name": "HA-DIYer."+name,
+
+                      "version": "${firmware_version}"
+
+                  }
+
+
+
+
+
+          with open(file,"w",encoding="utf-8") as f:
+
+              yaml.dump(
+
+                  data,
+
+                  f,
+
+                  allow_unicode=True,
+
+                  sort_keys=False
+
+              )
+
+
+
+          EOF
 
 
 
 
 
 
-      # ===============================
-      # 编译
-      # ===============================
+
+      # ==============================
+      # 编译 ESPHome
+      # ==============================
+
 
       - name: 编译 ESPHome
 
@@ -158,9 +245,12 @@ jobs:
 
 
 
-      # ===============================
-      # 获取设备名
-      # ===============================
+
+
+      # ==============================
+      # 设备名称
+      # ==============================
+
 
       - name: 获取设备名称
 
@@ -174,36 +264,31 @@ jobs:
           NAME=$(basename "${{ matrix.yaml }}" .yaml)
 
 
-          TIME=$(date +"%Y%m%d-%H%M%S")
-
-
-
           echo "name=$NAME" >> $GITHUB_OUTPUT
 
 
-          echo "time=$TIME" >> $GITHUB_OUTPUT
 
 
 
 
 
 
-      # ===============================
+      # ==============================
       # 整理固件
-      # ===============================
+      # ==============================
 
-      - name: 整理固件
+
+      - name: 整理 OTA Factory
 
 
         run: |
 
 
-          mkdir -p release
+          mkdir release
 
 
 
           OTA=$(find .esphome/build -name "*ota.bin" | head -1)
-
 
 
           FACTORY=$(find .esphome/build -name "*factory.bin" | head -1)
@@ -212,7 +297,7 @@ jobs:
 
           if [ -z "$OTA" ]; then
 
-            echo "没有找到 OTA"
+            echo "OTA不存在"
 
             find .esphome/build -name "*.bin"
 
@@ -224,7 +309,7 @@ jobs:
 
           if [ -z "$FACTORY" ]; then
 
-            echo "没有找到 Factory"
+            echo "Factory不存在"
 
             find .esphome/build -name "*.bin"
 
@@ -235,46 +320,41 @@ jobs:
 
 
 
+
           NAME="${{ steps.info.outputs.name }}"
 
+          VER="${{ steps.version.outputs.version }}"
 
-          TIME="${{ steps.info.outputs.time }}"
-
-
-          VERSION="${{ steps.version.outputs.version }}"
+          TIME="${{ steps.version.outputs.time_file }}"
 
 
 
 
 
           cp "$OTA" \
-          release/${NAME}-v${VERSION}-ota-${TIME}.bin
+
+          release/${NAME}-v${VER}-ota-${TIME}.bin
 
 
 
 
 
           cp "$FACTORY" \
-          release/${NAME}-v${VERSION}-factory-${TIME}.bin
 
-
-
-
-
-          ls -lh release
-
+          release/${NAME}-v${VER}-factory-${TIME}.bin
 
 
 
 
 
 
-      # ===============================
+      # ==============================
       # Artifact
-      # ===============================
+      # ==============================
 
 
-      - name="上传固件"
+      - name: 保存固件
+
 
         uses: actions/upload-artifact@v4
 
@@ -295,9 +375,11 @@ jobs:
 
 
 
-      # ===============================
+
+
+      # ==============================
       # Release
-      # ===============================
+      # ==============================
 
 
       - name: 发布 Release
@@ -313,26 +395,21 @@ jobs:
         with:
 
 
-          tag_name: |
+          tag_name:
 
             esphome-${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
 
 
 
+          name:
 
-          name: |
-
-            ESPHome ${{ steps.info.outputs.name }}
-
-            Version ${{ steps.version.outputs.version }}
-
+            ESPHome ${{ steps.info.outputs.name }} ${{ steps.version.outputs.version }}
 
 
 
           body: |
 
-
-            ## ESPHome 自动编译
+            ESPHome 自动编译
 
 
             设备:
@@ -340,11 +417,9 @@ jobs:
             ${{ steps.info.outputs.name }}
 
 
-
             版本:
 
             ${{ steps.version.outputs.version }}
-
 
 
             编译时间:
@@ -353,13 +428,11 @@ jobs:
 
 
 
-            固件:
+            包含:
 
-            - OTA 更新固件
+            - OTA 固件
 
-            - Factory 烧录固件
-
-
+            - Factory 固件
 
 
 
@@ -368,7 +441,6 @@ jobs:
             release/*ota*.bin
 
             release/*factory*.bin
-
 
 
 
