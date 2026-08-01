@@ -63,7 +63,7 @@ jobs:
             ${{ runner.os }}-platformio-
 
       # =============================
-      # 自动注入版本信息 (版本号加入日期)
+      # 自动注入版本信息 & HA 传感器
       # =============================
       - name: 注入编译时间和版本
         id: version
@@ -78,15 +78,47 @@ jobs:
 
           python3 <<EOF
           import yaml
+
           file="${{ matrix.yaml }}"
           with open(file,"r",encoding="utf-8") as f:
               data=yaml.safe_load(f)
+
           if data is None:
               data={}
+
+          # 1. 注入 substitutions
           if "substitutions" not in data:
               data["substitutions"]={}
           data["substitutions"]["build_time"]="$TIME"
           data["substitutions"]["firmware_version"]="$VERSION"
+
+          # 2. 注入 text_sensor 用于 HA 显示
+          if "text_sensor" not in data:
+              data["text_sensor"] = []
+
+          # 检查是否已经存在，防止重复添加
+          sensor_names = [s.get("name") for s in data["text_sensor"]]
+          if "ESPHome Version" not in sensor_names:
+              data["text_sensor"].append({
+                  "platform": "version",
+                  "name": "ESPHome Version",
+                  "hide_timestamp": False
+              })
+
+          if "Firmware Build Time" not in sensor_names:
+              data["text_sensor"].append({
+                  "platform": "template",
+                  "name": "Firmware Build Time",
+                  "lambda": 'return {"$TIME"};'
+              })
+
+          if "Firmware Version" not in sensor_names:
+              data["text_sensor"].append({
+                  "platform": "template",
+                  "name": "Firmware Version",
+                  "lambda": 'return {"$VERSION"};'
+              })
+
           with open(file,"w",encoding="utf-8") as f:
               yaml.dump(data, f, allow_unicode=True, sort_keys=False)
           EOF
