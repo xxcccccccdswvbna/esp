@@ -1,51 +1,77 @@
 name: Build & Release ESPHome
 
+
 on:
   workflow_dispatch:
+
   push:
     paths:
       - "**/*.yaml"
+
 
 permissions:
   contents: write
 
 
+
 jobs:
 
+
   detect:
+
     runs-on: ubuntu-latest
 
+
     outputs:
+
       files: ${{ steps.changed.outputs.files }}
+
+
 
     steps:
 
+
       - uses: actions/checkout@v4
+
         with:
+
           fetch-depth: 2
 
 
-      - name: 检测 YAML
+
+      - name: 检测修改 YAML
+
         id: changed
+
         run: |
+
 
           FILES=$(git diff --name-only HEAD^ HEAD \
           | grep '\.yaml$' \
-          | jq -R -s -c 'split("\n")[:-1]')
+          | jq -R -s -c 'split("\n")[:-1]' )
+
 
 
           if [ -z "$FILES" ]; then
+
             FILES="[]"
+
           fi
+
 
 
           echo "files=$FILES" >> $GITHUB_OUTPUT
 
 
 
+
+
+
   build:
 
+
     needs: detect
+
 
     if: needs.detect.outputs.files != '[]'
 
@@ -53,7 +79,9 @@ jobs:
     runs-on: ubuntu-latest
 
 
+
     strategy:
+
 
       matrix:
 
@@ -61,58 +89,175 @@ jobs:
 
 
 
+
     steps:
+
 
 
       - uses: actions/checkout@v4
 
 
 
+
+      # ===============================
+      # 生成版本信息
+      # ===============================
+
+      - name: 注入版本和编译时间
+
+        id: version
+
+        run: |
+
+
+          TIME=$(date +"%Y-%m-%d %H:%M:%S")
+
+
+          VERSION="1.0.${{ github.run_number }}"
+
+
+          echo "time=$TIME" >> $GITHUB_OUTPUT
+
+
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+
+
+          sed -i \
+          "s/build_time: \"unknown\"/build_time: \"$TIME\"/" \
+          ${{ matrix.yaml }}
+
+
+
+          sed -i \
+          "s/firmware_version: \"1.0.0\"/firmware_version: \"$VERSION\"/" \
+          ${{ matrix.yaml }}
+
+
+
+
+
+
+      # ===============================
+      # 编译
+      # ===============================
+
       - name: 编译 ESPHome
+
 
         uses: esphome/build-action@v6
 
+
         with:
+
 
           yaml-file: ${{ matrix.yaml }}
 
 
 
-      # 获取设备名称
-      - name: 获取设备名
+
+
+
+      # ===============================
+      # 获取设备名
+      # ===============================
+
+      - name: 获取设备名称
+
 
         id: info
 
+
         run: |
+
 
           NAME=$(basename "${{ matrix.yaml }}" .yaml)
 
+
           TIME=$(date +"%Y%m%d-%H%M%S")
 
+
+
           echo "name=$NAME" >> $GITHUB_OUTPUT
+
 
           echo "time=$TIME" >> $GITHUB_OUTPUT
 
 
 
 
+
+
+      # ===============================
+      # 整理固件
+      # ===============================
+
       - name: 整理固件
+
 
         run: |
 
-          mkdir release
 
-
-          BUILD=".esphome/build/${{ steps.info.outputs.name }}"
-
-
-          cp $(find $BUILD -name "*ota.bin" | head -1) \
-          release/${{ steps.info.outputs.name }}-ota-${{ steps.info.outputs.time }}.bin
+          mkdir -p release
 
 
 
-          cp $(find $BUILD -name "*factory.bin" | head -1) \
-          release/${{ steps.info.outputs.name }}-factory-${{ steps.info.outputs.time }}.bin
+          OTA=$(find .esphome/build -name "*ota.bin" | head -1)
+
+
+
+          FACTORY=$(find .esphome/build -name "*factory.bin" | head -1)
+
+
+
+          if [ -z "$OTA" ]; then
+
+            echo "没有找到 OTA"
+
+            find .esphome/build -name "*.bin"
+
+            exit 1
+
+          fi
+
+
+
+          if [ -z "$FACTORY" ]; then
+
+            echo "没有找到 Factory"
+
+            find .esphome/build -name "*.bin"
+
+            exit 1
+
+          fi
+
+
+
+
+          NAME="${{ steps.info.outputs.name }}"
+
+
+          TIME="${{ steps.info.outputs.time }}"
+
+
+          VERSION="${{ steps.version.outputs.version }}"
+
+
+
+
+
+          cp "$OTA" \
+          release/${NAME}-v${VERSION}-ota-${TIME}.bin
+
+
+
+
+
+          cp "$FACTORY" \
+          release/${NAME}-v${VERSION}-factory-${TIME}.bin
+
+
 
 
 
@@ -121,44 +266,73 @@ jobs:
 
 
 
-      # 保存单独文件
 
-      - name: 上传 Artifact
+
+
+      # ===============================
+      # Artifact
+      # ===============================
+
+
+      - name="上传固件"
 
         uses: actions/upload-artifact@v4
 
+
         with:
 
-          name: ${{ steps.info.outputs.name }}-${{ steps.info.outputs.time }}
+
+          name: ${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
+
 
           path: release/*.bin
+
 
           retention-days: 30
 
 
 
 
-      # 发布 Release
+
+
+      # ===============================
+      # Release
+      # ===============================
+
 
       - name: 发布 Release
 
+
         uses: softprops/action-gh-release@v2
+
 
         continue-on-error: true
 
 
+
         with:
 
-          tag_name: esphome-${{ steps.info.outputs.name }}-${{ steps.info.outputs.time }}
+
+          tag_name: |
+
+            esphome-${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
+
+
+
 
           name: |
+
             ESPHome ${{ steps.info.outputs.name }}
-            ${{ steps.info.outputs.time }}
+
+            Version ${{ steps.version.outputs.version }}
+
+
 
 
           body: |
 
-            自动编译 ESPHome 固件
+
+            ## ESPHome 自动编译
 
 
             设备:
@@ -166,15 +340,27 @@ jobs:
             ${{ steps.info.outputs.name }}
 
 
+
+            版本:
+
+            ${{ steps.version.outputs.version }}
+
+
+
             编译时间:
 
-            ${{ steps.info.outputs.time }}
+            ${{ steps.version.outputs.time }}
 
 
-            文件:
 
-            - OTA 固件
-            - Factory 固件
+            固件:
+
+            - OTA 更新固件
+
+            - Factory 烧录固件
+
+
+
 
 
           files: |
@@ -184,9 +370,13 @@ jobs:
             release/*factory*.bin
 
 
+
+
           overwrite_files: true
 
 
+
         env:
+
 
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
