@@ -9,80 +9,184 @@ on:
 permissions:
   contents: write
 
+
 jobs:
+
   detect:
     runs-on: ubuntu-latest
+
     outputs:
       files: ${{ steps.changed.outputs.files }}
 
     steps:
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
 
-      - name: 检测修改 YAML
+
+      - name: 检测 YAML
         id: changed
         run: |
+
           FILES=$(git diff --name-only HEAD^ HEAD \
-            | grep '\.yaml$' \
-            | jq -R -s -c 'split("\n")[:-1]')
+          | grep '\.yaml$' \
+          | jq -R -s -c 'split("\n")[:-1]')
+
 
           if [ -z "$FILES" ]; then
             FILES="[]"
           fi
 
+
           echo "files=$FILES" >> $GITHUB_OUTPUT
 
+
+
   build:
+
     needs: detect
+
     if: needs.detect.outputs.files != '[]'
+
+
     runs-on: ubuntu-latest
 
+
     strategy:
+
       matrix:
+
         yaml: ${{ fromJson(needs.detect.outputs.files) }}
 
+
+
     steps:
+
+
       - uses: actions/checkout@v4
 
+
+
       - name: 编译 ESPHome
+
         uses: esphome/build-action@v6
+
         with:
+
           yaml-file: ${{ matrix.yaml }}
 
-      - name: 收集固件
-        run: |
-          mkdir -p output
-          find .esphome/build -name "*.bin" -exec cp {} output/ \;
 
-      # 🚨 【新增救命步骤】：无论后续是否报错，先把固件打包存档，供你手动下载！
-      - name: 上传固件到 Artifacts (重要)
+
+      # 获取设备名称
+      - name: 获取设备名
+
+        id: info
+
+        run: |
+
+          NAME=$(basename "${{ matrix.yaml }}" .yaml)
+
+          TIME=$(date +"%Y%m%d-%H%M%S")
+
+          echo "name=$NAME" >> $GITHUB_OUTPUT
+
+          echo "time=$TIME" >> $GITHUB_OUTPUT
+
+
+
+
+      - name: 整理固件
+
+        run: |
+
+          mkdir release
+
+
+          BUILD=".esphome/build/${{ steps.info.outputs.name }}"
+
+
+          cp $(find $BUILD -name "*ota.bin" | head -1) \
+          release/${{ steps.info.outputs.name }}-ota-${{ steps.info.outputs.time }}.bin
+
+
+
+          cp $(find $BUILD -name "*factory.bin" | head -1) \
+          release/${{ steps.info.outputs.name }}-factory-${{ steps.info.outputs.time }}.bin
+
+
+
+          ls -lh release
+
+
+
+
+      # 保存单独文件
+
+      - name: 上传 Artifact
+
         uses: actions/upload-artifact@v4
-        with:
-          name: firmware-${{ matrix.yaml }} # 以 yaml 文件名命名，方便区分
-          path: output/*.bin
-          retention-days: 7 # 保留 7 天
 
-      - name: 生成版本号
-        id: tag
-        run: |
-          TAG=$(date +'%Y%m%d-%H%M%S')
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+        with:
+
+          name: ${{ steps.info.outputs.name }}-${{ steps.info.outputs.time }}
+
+          path: release/*.bin
+
+          retention-days: 30
+
+
+
+
+      # 发布 Release
 
       - name: 发布 Release
-        uses: softprops/action-gh-release@v2
-        # 即使这一步因为 GitHub 服务器抽风而失败，也不会影响你从 Artifacts 下载固件
-        continue-on-error: true 
-        with:
-          tag_name: build-${{ steps.tag.outputs.tag }}
-          name: ESPHome-${{ steps.tag.outputs.tag }}
-          body: |
-            自动编译生成
 
-            YAML:
-            ${{ matrix.yaml }}
-          files: output/*.bin
+        uses: softprops/action-gh-release@v2
+
+        continue-on-error: true
+
+
+        with:
+
+          tag_name: esphome-${{ steps.info.outputs.name }}-${{ steps.info.outputs.time }}
+
+          name: |
+            ESPHome ${{ steps.info.outputs.name }}
+            ${{ steps.info.outputs.time }}
+
+
+          body: |
+
+            自动编译 ESPHome 固件
+
+
+            设备:
+
+            ${{ steps.info.outputs.name }}
+
+
+            编译时间:
+
+            ${{ steps.info.outputs.time }}
+
+
+            文件:
+
+            - OTA 固件
+            - Factory 固件
+
+
+          files: |
+
+            release/*ota*.bin
+
+            release/*factory*.bin
+
+
           overwrite_files: true
-          generate_release_notes: false
+
+
         env:
+
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
