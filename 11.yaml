@@ -1,3 +1,7 @@
+substitutions:
+  build_time: "unknown"
+  firmware_version: "1.0.0"
+  
 esphome:
   name: ble-scan-only
   friendly_name: BLE Scan Only
