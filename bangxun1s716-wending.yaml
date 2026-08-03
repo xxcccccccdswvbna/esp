@@ -1,5 +1,5 @@
 esphome:
-  name: ee
+  name: 1s
   friendly_name: 邦训小萌1s
 
 esp8266:
