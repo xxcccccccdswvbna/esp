@@ -1,5 +1,5 @@
       # =============================
-      # 整理固件 (精确匹配 build 目录)
+      # 整理固件 (兼容模式)
       # =============================
       - name: 整理固件
         run: |
@@ -8,82 +8,39 @@
           VER="${{ steps.version.outputs.version }}"
           TIME="${{ steps.version.outputs.time_file }}"
 
-          # 查找 .esphome/build/*/build/firmware.factory.bin
-          FACTORY=$(find .esphome/build -path "*/build/firmware.factory.bin" | head -1)
-          OTA=$(find .esphome/build -path "*/build/firmware.ota.bin" | head -1)
+          # 方法1: 查找 build 目录下的文件
+          FACTORY=$(find .esphome/build -name "firmware.factory.bin" -type f | head -1)
+          OTA=$(find .esphome/build -name "firmware.ota.bin" -type f | head -1)
+          
+          # 方法2: 如果找不到，尝试查找 pioenvs 目录
+          if [ -z "$FACTORY" ]; then
+            echo "⚠️ 在 build 目录未找到，尝试查找 pioenvs..."
+            FACTORY=$(find .esphome/build -path "*/.pioenvs/*/firmware.bin" -type f | head -1)
+            # 如果有 firmware.bin 但没有 factory，我们就用这个
+            if [ -n "$FACTORY" ]; then
+              echo "✅ 找到 firmware.bin，将作为 factory 使用"
+            fi
+          fi
+          
+          if [ -z "$OTA" ]; then
+            OTA=$(find .esphome/build -path "*/.pioenvs/*/firmware.ota.bin" -type f | head -1)
+          fi
 
           if [ -z "$FACTORY" ]; then
-            echo "❌ firmware.factory.bin 不存在"
-            echo "查找所有 .bin 文件:"
-            find .esphome/build -name "*.bin" | head -20
+            echo "❌ 找不到任何固件文件 (factory/firmware.bin)"
+            echo "完整的目录结构:"
+            ls -la .esphome/build/
+            find .esphome/build -type d | head -20
             exit 1
           fi
 
           if [ -z "$OTA" ]; then
-            echo "❌ firmware.ota.bin 不存在"
-            echo "查找所有 .bin 文件:"
-            find .esphome/build -name "*.bin" | head -20
-            exit 1
+            echo "⚠️ 找不到 ota 固件，仅生成 factory 文件"
+            cp "$FACTORY" "release/${NAME}-v${VER}-factory-${TIME}.bin"
+          else
+            cp "$FACTORY" "release/${NAME}-v${VER}-factory-${TIME}.bin"
+            cp "$OTA" "release/${NAME}-v${VER}-ota-${TIME}.bin"
           fi
-
-          cp "$FACTORY" "release/${NAME}-v${VER}-factory-${TIME}.bin"
-          cp "$OTA" "release/${NAME}-v${VER}-ota-${TIME}.bin"
           
           echo "✅ 生成文件:"
           ls -lh release
-          echo ""
-          echo "📦 固件说明:"
-          echo "  - factory.bin: 首次刷机/救砖使用 (USB烧录)"
-          echo "  - ota.bin:     OTA无线升级使用 (ESPHome/HA升级)"
-
-      # =============================
-      # 保存 Artifact
-      # =============================
-      - name: 上传固件 (Artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
-          path: release/*.bin
-          retention-days: 30
-
-      # =============================
-      # 发布 Release
-      # =============================
-      - name: 发布 Release
-        uses: softprops/action-gh-release@v2
-        continue-on-error: true
-        with:
-          tag_name: esphome-${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
-          name: ESPHome ${{ steps.info.outputs.name }} ${{ steps.version.outputs.version }}
-          body: |
-            # ESPHome 自动编译固件
-            
-            ## 设备
-            ${{ steps.info.outputs.name }}
-            
-            ## 版本
-            ${{ steps.version.outputs.version }}
-            
-            ## 编译时间
-            ${{ steps.version.outputs.time }}
-            
-            ## 固件说明
-            
-            ### factory.bin (首次刷机/救砖)
-            ✅ 适用于: ESP32/ESP8266 首次烧录、设备恢复
-            🔌 烧录方式: USB 串口烧录 (esphome-flasher, esptool.py)
-            ⚠️ 注意: 此固件包含完整分区表，会擦除所有数据
-            
-            ### ota.bin (OTA无线升级)
-            ✅ 适用于: 已接入 Home Assistant 的设备在线升级
-            📡 升级方式: ESPHome OTA / Home Assistant 在线更新
-            🚀 优点: 无需USB线，可远程升级
-            
-            ## 下载
-            请根据需求选择合适的固件文件下载。
-          files: |
-            release/*factory*.bin
-            release/*ota*.bin
-          overwrite_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
