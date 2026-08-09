@@ -2,7 +2,7 @@ substitutions:
   test_gpio: "2"
 
 esphome:
-  name: ct2
+  name: ct3
   friendly_name: "CT1"
   on_boot:
     priority: 600.0
