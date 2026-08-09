@@ -2,8 +2,8 @@ substitutions:
   test_gpio: "2"
 
 esphome:
-  name: ct1
-  friendly_name: "CT1 Gateway"
+  name: ct2
+  friendly_name: "CT1"
   on_boot:
     priority: 600.0
     then:
