@@ -1,6 +1,3 @@
-substitutions:
-  test_gpio: "2"
-
 esphome:
   name: ct3
   friendly_name: "CT1"
@@ -18,14 +15,14 @@ esp32:
     sdkconfig_options:
       # 🚨 核心：强制单核模式，防止双核初始化导致崩溃
       CONFIG_FREERTOS_UNICORE: y
-    # 👇 新增：忽略 eFuse MAC 地址 CRC 校验错误
+    # 👇 忽略 eFuse MAC 地址 CRC 校验错误
     advanced:
       ignore_efuse_mac_crc: true
       ignore_efuse_custom_mac: true
 
 logger:
-  level: DEBUG          # 改为 DEBUG，既能看清按键日志，又比 VERY_VERBOSE 省内存
-  baud_rate: 115200     # 开启串口日志，方便调试按键逻辑
+  level: DEBUG          
+  baud_rate: 115200     
 
 api:
   reboot_timeout: 0s
@@ -51,7 +48,16 @@ wifi:
 captive_portal:
 web_server:
 
-# ================= 全局变量与脚本 (已清理蓝牙相关) =================
+# ================= 🆕 新增：蓝牙代理 (Bluetooth Proxy) =================
+esp32_ble_tracker:
+  scan_parameters:
+    active: true  # 开启主动扫描，能发现更多蓝牙设备（如小米温湿度计等）
+
+bluetooth_proxy:
+  active: true    # 启用主动代理模式，允许 Home Assistant 向蓝牙设备发送指令
+# =======================================================================
+
+# ================= 全局变量与脚本 =================
 globals:
   - id: do_factory_reset
     type: bool
@@ -115,10 +121,6 @@ output:
     pin:
       number: GPIO26
       inverted: true
-  - platform: gpio
-    id: test_output
-    pin:
-      number: GPIO${test_gpio}
 
 light:
   - platform: binary
@@ -132,28 +134,7 @@ light:
     output: white_led_out
     restore_mode: RESTORE_DEFAULT_OFF
 
-switch:
-  - platform: output
-    name: "GPIO ${test_gpio} Test"
-    output: test_output
-
 button:
-  - platform: template
-    name: "测试 GPIO"
-    on_press:
-      - logger.log: "========== START TEST =========="
-      - output.turn_on: test_output
-      - delay: 1s
-      - output.turn_off: test_output
-      - delay: 300ms
-      - output.turn_on: test_output
-      - delay: 300ms
-      - output.turn_off: test_output
-      - delay: 300ms
-      - output.turn_on: test_output
-      - delay: 300ms
-      - output.turn_off: test_output
-      - logger.log: "========== END TEST =========="
   - platform: restart
     name: "Restart Gateway"
 
