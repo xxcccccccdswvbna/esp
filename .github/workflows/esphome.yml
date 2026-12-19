@@ -1,213 +1,248 @@
+
 name: Build & Release ESPHome
 
 on:
   workflow_dispatch:
+
   push:
     paths:
       - "**/*.yaml"
+      - "**/*.yml"
 
 permissions:
   contents: write
 
+env:
+  ESPHOME_VERSION: "2026.12.1"
+  FIRMWARE_VERSION: "1.1"
+
 jobs:
+
   # ==========================================
-  # 1. 检测变更的 YAML 文件
+  # 1. 检测需要编译的 YAML
   # ==========================================
   detect:
     runs-on: ubuntu-latest
+
     outputs:
       files: ${{ steps.changed.outputs.files }}
+
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
-      - name: 检测 YAML 变更
+      - name: 检测 YAML 文件
         id: changed
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
-          FILES=$(git diff --name-only HEAD^ HEAD \
-          | grep '\.yaml$' \
-          | jq -R -s -c 'split("\n")[:-1]' )
-          
-          if [ -z "$FILES" ]; then
-            FILES="[]"
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            mapfile -t FILES < <(
+              find . -type f \
+                \( -name "*.yaml" -o -name "*.yml" \) \
+                -not -path "./.git/*" \
+                | sort
+            )
+          elif [[ "$BEFORE" =~ ^0+$ ]]; then
+            mapfile -t FILES < <(
+              find . -type f \
+                \( -name "*.yaml" -o -name "*.yml" \) \
+                -not -path "./.git/*" \
+                | sort
+            )
+          else
+            mapfile -t FILES < <(
+              git diff --name-only "$BEFORE" "$SHA" -- \
+                '*.yaml' '*.yml' \
+                | while IFS= read -r file; do
+                    [[ -f "$file" ]] && echo "$file"
+                  done
+            )
           fi
-          echo "files=$FILES" >> $GITHUB_OUTPUT
+
+          JSON=$(printf '%s\n' "${FILES[@]}" \
+            | jq -R -s -c 'split("\n") | map(select(length > 0))')
+
+          echo "files=$JSON" >> "$GITHUB_OUTPUT"
+
+          echo "本次待编译文件："
+          printf '%s\n' "${FILES[@]}"
 
   # ==========================================
-  # 2. 矩阵编译 ESPHome
+  # 2. 矩阵编译
   # ==========================================
   build:
     needs: detect
+
     if: needs.detect.outputs.files != '[]'
+
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       max-parallel: 4
+
       matrix:
         yaml: ${{ fromJson(needs.detect.outputs.files) }}
 
     steps:
+
       - uses: actions/checkout@v4
 
       # =============================
-      # 优化：仅缓存 PlatformIO 依赖
+      # 编译时间和版本
+      # =============================
+      - name: 生成固件版本信息
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %z')
+          TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
+
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
+          FULL_VERSION="${VERSION}-build.${GITHUB_RUN_NUMBER}"
+
+          echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
+          echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "full_version=$FULL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+
+          echo "固件版本：$FULL_VERSION"
+          echo "编译时间：$BUILD_TIME"
+          echo "Git提交：$SHORT_SHA"
+
+      # =============================
+      # 缓存 PlatformIO
       # =============================
       - name: 缓存 PlatformIO
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: ${{ runner.os }}-platformio-${{ hashFiles(matrix.yaml) }}
+          key: ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-${{ hashFiles(matrix.yaml) }}
           restore-keys: |
-            ${{ runner.os }}-platformio-
+            ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-
 
       # =============================
-      # 自动注入版本信息 & HA 传感器
-      # =============================
-      - name: 注入编译时间和版本
-        id: version
-        run: |
-          TIME=$(date +"%Y-%m-%d %H:%M:%S")
-          TIME_FILE=$(date +"%Y%m%d-%H%M%S")
-          VERSION="1.0.${{ github.run_number }}-$(date +%Y%m%d)"
-
-          echo "time=$TIME" >> $GITHUB_OUTPUT
-          echo "time_file=$TIME_FILE" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-          python3 <<EOF
-          import yaml
-
-          file="${{ matrix.yaml }}"
-          with open(file,"r",encoding="utf-8") as f:
-              data=yaml.safe_load(f)
-
-          if data is None:
-              data={}
-
-          # 1. 注入 substitutions
-          if "substitutions" not in data:
-              data["substitutions"]={}
-          data["substitutions"]["build_time"]="$TIME"
-          data["substitutions"]["firmware_version"]="$VERSION"
-
-          # 2. 注入 text_sensor 用于 HA 显示
-          if "text_sensor" not in data:
-              data["text_sensor"] = []
-
-          # 检查是否已经存在，防止重复添加
-          sensor_names = [s.get("name") for s in data["text_sensor"]]
-          if "ESPHome Version" not in sensor_names:
-              data["text_sensor"].append({
-                  "platform": "version",
-                  "name": "ESPHome Version",
-                  "hide_timestamp": False
-              })
-
-          if "Firmware Build Time" not in sensor_names:
-              data["text_sensor"].append({
-                  "platform": "template",
-                  "name": "Firmware Build Time",
-                  "lambda": 'return {"$TIME"};'
-              })
-
-          if "Firmware Version" not in sensor_names:
-              data["text_sensor"].append({
-                  "platform": "template",
-                  "name": "Firmware Version",
-                  "lambda": 'return {"$VERSION"};'
-              })
-
-          with open(file,"w",encoding="utf-8") as f:
-              yaml.dump(data, f, allow_unicode=True, sort_keys=False)
-          EOF
-
-      # =============================
-      # 编译 ESPHome
+      # ESPHome 编译
       # =============================
       - name: 编译 ESPHome
-        uses: esphome/build-action@v6
+        id: build
+        uses: esphome/build-action@v7.0.0
         with:
           yaml-file: ${{ matrix.yaml }}
+          version: ${{ env.ESPHOME_VERSION }}
+
+          substitutions: |
+            firmware_version=${{ steps.version.outputs.full_version }}
+            build_time=${{ steps.version.outputs.build_time }}
+            git_commit=${{ steps.version.outputs.short_sha }}
 
       # =============================
-      # 获取设备名称
-      # =============================
-      - name: 获取设备名称
-        id: info
-        run: |
-          NAME=$(basename "${{ matrix.yaml }}" .yaml)
-          echo "name=$NAME" >> $GITHUB_OUTPUT
-
-      # =============================
-      # 整理固件 (匹配 factory.bin 和 ota.bin)
+      # 整理固件
       # =============================
       - name: 整理固件
+        shell: bash
+        env:
+          NODE: ${{ steps.build.outputs.original-name }}
+          VERSION: ${{ steps.version.outputs.full_version }}
+          TIME_TAG: ${{ steps.version.outputs.time_tag }}
         run: |
+          set -euo pipefail
+
           mkdir -p release
-          NAME="${{ steps.info.outputs.name }}"
-          VER="${{ steps.version.outputs.version }}"
-          TIME="${{ steps.version.outputs.time_file }}"
 
-          # 获取首次烧录固件 (factory.bin)
-          FIRMWARE=$(find .esphome/build -name "firmware.factory.bin" | head -1)
-          # 获取 OTA 升级固件 (ota.bin)
-          OTA=$(find .esphome/build -name "firmware.ota.bin" | head -1)
+          echo "查找编译生成的固件..."
 
-          if [ -z "$FIRMWARE" ]; then
-            echo "❌ firmware.factory.bin 不存在"
-            find .esphome/build -name "*.bin"
+          FACTORY=$(find . -type f \
+            -name "*.factory.bin" \
+            -not -path "./release/*" \
+            -print -quit)
+
+          OTA=$(find . -type f \
+            -name "*.ota.bin" \
+            -not -path "./release/*" \
+            -print -quit)
+
+          if [[ -z "$FACTORY" ]]; then
+            echo "错误：未找到 factory.bin"
+            find . -type f -name "*.bin"
             exit 1
           fi
 
-          if [ -z "$OTA" ]; then
-            echo "❌ firmware.ota.bin 不存在"
-            find .esphome/build -name "*.bin"
+          if [[ -z "$OTA" ]]; then
+            echo "错误：未找到 ota.bin"
+            find . -type f -name "*.bin"
             exit 1
           fi
 
-          # 重命名文件
-          cp "$FIRMWARE" "release/${NAME}-v${VER}-factory-${TIME}.bin"
-          cp "$OTA" "release/${NAME}-v${VER}-ota-${TIME}.bin"
-          echo "✅ 生成文件:"
+          cp "$FACTORY" \
+            "release/${NODE}-v${VERSION}-factory-${TIME_TAG}.bin"
+
+          cp "$OTA" \
+            "release/${NODE}-v${VERSION}-ota-${TIME_TAG}.bin"
+
+          echo "固件文件："
           ls -lh release
 
       # =============================
       # 保存 Artifact
       # =============================
-      - name: 上传固件 (Artifact)
+      - name: 上传编译产物
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
+          name: ${{ steps.build.outputs.original-name }}-${{ steps.version.outputs.full_version }}
           path: release/*.bin
           retention-days: 30
 
       # =============================
-      # 发布 Release
+      # 发布 GitHub Release
       # =============================
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
-        continue-on-error: true
         with:
-          tag_name: esphome-${{ steps.info.outputs.name }}-${{ steps.version.outputs.version }}
-          name: ESPHome ${{ steps.info.outputs.name }} ${{ steps.version.outputs.version }}
+          tag_name: ${{ steps.build.outputs.original-name }}-${{ steps.version.outputs.full_version }}-${{ steps.version.outputs.short_sha }}
+          name: ${{ steps.build.outputs.original-name }} ${{ steps.version.outputs.full_version }}
           body: |
             # ESPHome 自动编译固件
+
             ## 设备
-            ${{ steps.info.outputs.name }}
-            ## 版本
-            ${{ steps.version.outputs.version }}
-            ## 编译时间
-            ${{ steps.version.outputs.time }}
+            ${{ steps.build.outputs.original-name }}
+
+            ## 固件版本
+            ${{ steps.version.outputs.full_version }}
+
+            ## ESPHome 版本
+            ${{ env.ESPHOME_VERSION }}
+
+            ## 编译时间（北京时间）
+            ${{ steps.version.outputs.build_time }}
+
+            ## Git 提交
+            ${{ github.sha }}
+
             ## 固件说明
-            ### factory.bin (首次烧录固件)
-            ✅ 首次烧录 / 救砖使用 (适用于: ESP32/ESP8266首次刷机、设备恢复)
-            ### ota.bin (OTA升级固件)
-            ✅ ESPHome OTA升级使用 (适用于: 已连接 Home Assistant 的设备升级，无需USB)
+
+            - factory.bin：首次烧录使用
+            - ota.bin：OTA 更新使用
+
+            ## 编译来源
+            GitHub Actions #${{ github.run_number }}
+
           files: |
-            release/*factory*.bin
-            release/*ota*.bin
+            release/*.bin
+
           overwrite_files: true
+
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
