@@ -1,0 +1,289 @@
+
+esphome:
+  name: 1s
+  friendly_name: 邦训小萌1s
+
+esp8266:
+  board: esp01_1m
+  restore_from_flash: true
+
+logger:
+  baud_rate: 0
+
+# Home Assistant
+api:
+
+# OTA
+ota:
+  - platform: esphome
+    password: "chen1122"
+
+# =========================
+# WiFi
+# =========================
+wifi:
+  ssid: "CC"
+  password: "chen1122"
+  min_auth_mode: WPA2
+  reboot_timeout: 0s
+
+  # 快速连接
+  fast_connect: true
+
+  # 发射功率
+  output_power: 17.0
+
+  on_connect:
+    then:
+      - lambda: |-
+          id(wifi_connected) = true;
+
+  on_disconnect:
+    then:
+      - lambda: |-
+          id(wifi_connected) = false;
+
+  ap:
+    ssid: "EE-Setup"
+    password: "12345678"
+
+captive_portal:
+
+# =========================
+# 本地网页管理
+# =========================
+web_server:
+  port: 80
+  version: 3
+  include_internal: false
+
+# =========================
+# 巴法云 MQTT
+# =========================
+mqtt:
+  broker: bemfa.com
+  port: 9501
+
+  username: "97109945d7e24559b3e4ca7a1f8ef160"
+  password: "97109945d7e24559b3e4ca7a1f8ef160"
+  client_id: "97109945d7e24559b3e4ca7a1f8ef160"
+
+  keepalive: 30s
+  discovery: false
+
+  # 连接成功后同步继电器状态
+  on_connect:
+    then:
+      - if:
+          condition:
+            switch.is_on: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "on"
+
+      - if:
+          condition:
+            switch.is_off: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "off"
+
+  # 接收巴法云控制指令
+  on_message:
+    - topic: plug001
+      then:
+        - lambda: |-
+            if (x == "on" || x == "ON" || x == "1") {
+              id(relay).turn_on();
+            } else if (x == "off" || x == "OFF" || x == "0") {
+              id(relay).turn_off();
+            }
+
+# =========================
+# 全局状态
+# =========================
+globals:
+  - id: wifi_connected
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # 0 自动，1 常亮，2 关闭
+  - id: wifi_mode
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: wifi_led_phase
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+# =========================
+# WiFi 指示灯输出 GPIO13
+# =========================
+output:
+  - platform: gpio
+    id: wifi_led_output
+    pin:
+      number: GPIO13
+      inverted: true
+
+# =========================
+# WiFi 指示灯自动管理
+# =========================
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // 手动常亮
+          if (id(wifi_mode) == 1) {
+            id(wifi_led_output).turn_on();
+            return;
+          }
+
+          // 手动关闭
+          if (id(wifi_mode) == 2) {
+            id(wifi_led_output).turn_off();
+            return;
+          }
+
+          // 自动模式：联网后熄灭
+          if (id(wifi_connected)) {
+            id(wifi_led_phase) = false;
+            id(wifi_led_output).turn_off();
+            return;
+          }
+
+          // 未连接：闪烁
+          id(wifi_led_phase) = !id(wifi_led_phase);
+
+          if (id(wifi_led_phase)) {
+            id(wifi_led_output).turn_on();
+          } else {
+            id(wifi_led_output).turn_off();
+          }
+
+# =========================
+# 实体按键 GPIO14
+# =========================
+binary_sensor:
+  - platform: gpio
+    id: button_input
+    internal: true
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+    filters:
+      - invert:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+    on_press:
+      - switch.toggle: relay
+
+# =========================
+# 继电器及 GPIO12 独立指示灯
+# =========================
+switch:
+  # 插座继电器 GPIO15
+  - platform: gpio
+    id: relay
+    name: "插座开关"
+    pin: GPIO15
+
+    # 开启时上报巴法云
+    on_turn_on:
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "on"
+
+    # 关闭时上报巴法云
+    on_turn_off:
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "off"
+
+  # GPIO12：独立电源指示灯
+  - platform: gpio
+    id: relay_led
+    name: "电源指示灯"
+    pin:
+      number: GPIO12
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+# =========================
+# WiFi 指示灯三种模式
+# =========================
+select:
+  - platform: template
+    id: wifi_led_mode
+    name: "WiFi指示灯模式"
+
+    options:
+      - "自动"
+      - "常亮"
+      - "关闭"
+
+    initial_option: "自动"
+    optimistic: true
+    restore_value: false
+
+    set_action:
+      - lambda: |-
+          if (x == "自动") {
+            id(wifi_mode) = 0;
+          } else if (x == "常亮") {
+            id(wifi_mode) = 1;
+          } else {
+            id(wifi_mode) = 2;
+          }
+
+# =========================
+# 传感器
+# =========================
+sensor:
+  # WiFi 信号强度
+  - platform: wifi_signal
+    id: wifi_db
+    name: "WiFi信号强度"
+    update_interval: 60s
+
+  # WiFi 信号质量
+  - platform: template
+    name: "WiFi信号质量"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      float x = id(wifi_db).state;
+
+      if (isnan(x)) return NAN;
+      if (x <= -100) return 0;
+      if (x >= -50) return 100;
+
+      return 2.0f * (x + 100.0f);
+
+  # ESP8266 剩余内存
+  - platform: template
+    name: "剩余内存"
+    unit_of_measurement: "B"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      return ESP.getFreeHeap();
+
+  # 运行时间
+  - platform: uptime
+    id: uptime_sensor
+    name: "运行时长"
+    update_interval: 60s
+
+# =========================
+# 重启设备
+# =========================
+button:
+  - platform: restart
+    name: "重启设备"
