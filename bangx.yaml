@@ -13,9 +13,6 @@ logger:
 # Home Assistant
 api:
 
-web_server:
-  port: 80
-  version: 3
 
 ota:
   - platform: esphome
@@ -247,41 +244,40 @@ select:
 # =========================
 # 传感器
 # =========================
+
 sensor:
-  # WiFi 信号强度
   - platform: wifi_signal
     id: wifi_db
     name: "WiFi信号强度"
+    object_id: wifi_signal_strength
     update_interval: 60s
 
-  # WiFi 信号质量
   - platform: template
     name: "WiFi信号质量"
+    object_id: wifi_signal_quality
     unit_of_measurement: "%"
     accuracy_decimals: 0
     update_interval: 60s
     lambda: |-
       float x = id(wifi_db).state;
-
       if (isnan(x)) return NAN;
       if (x <= -100) return 0;
       if (x >= -50) return 100;
-
       return 2.0f * (x + 100.0f);
 
-  # ESP8266 剩余内存
   - platform: template
     name: "剩余内存"
+    object_id: free_heap
     unit_of_measurement: "B"
     accuracy_decimals: 0
     update_interval: 60s
     lambda: |-
       return ESP.getFreeHeap();
 
-  # 运行时间
   - platform: uptime
     id: uptime_sensor
     name: "运行时长"
+    object_id: uptime
     update_interval: 60s
 
 # =========================
