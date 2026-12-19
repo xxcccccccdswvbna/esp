@@ -245,16 +245,15 @@ select:
 # 传感器
 # =========================
 
+
 sensor:
   - platform: wifi_signal
     id: wifi_db
-    name: "WiFi信号强度"
-    object_id: wifi_signal_strength
+    name: "WiFi信号强度1"
     update_interval: 60s
 
   - platform: template
-    name: "WiFi信号质量"
-    object_id: wifi_signal_quality
+    name: "WiFi信号质量2"
     unit_of_measurement: "%"
     accuracy_decimals: 0
     update_interval: 60s
@@ -266,8 +265,7 @@ sensor:
       return 2.0f * (x + 100.0f);
 
   - platform: template
-    name: "剩余内存"
-    object_id: free_heap
+    name: "剩余内存3"
     unit_of_measurement: "B"
     accuracy_decimals: 0
     update_interval: 60s
@@ -276,9 +274,9 @@ sensor:
 
   - platform: uptime
     id: uptime_sensor
-    name: "运行时长"
-    object_id: uptime
+    name: "运行时长4"
     update_interval: 60s
+
 
 # =========================
 # 重启设备
