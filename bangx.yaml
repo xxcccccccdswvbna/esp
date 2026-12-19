@@ -226,10 +226,10 @@ interval:
                   - if:
                       condition:
                         lambda: 'return id(wifi_led_blink);'
-                    then:
-                      - switch.turn_on: wifi_led
-                    else:
-                      - switch.turn_off: wifi_led
+                      then:
+                        - switch.turn_on: wifi_led
+                      else:
+                        - switch.turn_off: wifi_led
 
 # ================= 传感器 =================
 sensor:
