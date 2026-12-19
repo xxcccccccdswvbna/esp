@@ -3,17 +3,15 @@ esphome:
   name: ee
   friendly_name: 邦训小萌1s
 
-  # 启动时恢复 WiFi 指示灯模式
   on_boot:
     priority: -100
     then:
-      - if:
-          condition:
-            lambda: 'return id(wifi_led_mode).state == "常亮";'
-          then:
-            - switch.turn_on: wifi_led
-          else:
-            - switch.turn_off: wifi_led
+      - lambda: |-
+          if (id(wifi_mode) == 1) {
+            id(wifi_led).turn_on();
+          } else {
+            id(wifi_led).turn_off();
+          }
 
 esp8266:
   board: esp01_1m
@@ -34,7 +32,7 @@ ota:
   - platform: esphome
     password: "chen1122"
 
-# ================= 本地网页管理 =================
+# ================= 网页管理 =================
 web_server:
   port: 80
   version: 2
@@ -60,7 +58,7 @@ wifi:
     then:
       - if:
           condition:
-            lambda: 'return id(wifi_led_mode).state == "自动";'
+            lambda: 'return id(wifi_mode) == 0;'
           then:
             - switch.turn_off: wifi_led
 
@@ -68,11 +66,23 @@ wifi:
     then:
       - if:
           condition:
-            lambda: 'return id(wifi_led_mode).state == "自动";'
+            lambda: 'return id(wifi_mode) == 0;'
           then:
             - switch.turn_off: wifi_led
 
 captive_portal:
+
+# ================= 全局变量 =================
+globals:
+  - id: wifi_mode
+    type: int
+    restore_value: yes
+    initial_value: '0'
+
+  - id: wifi_led_blink
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 # ================= 巴法云 MQTT =================
 mqtt:
@@ -87,7 +97,6 @@ mqtt:
   birth_message:
   will_message:
 
-  # MQTT 连接成功后同步继电器状态
   on_connect:
     then:
       - if:
@@ -106,7 +115,6 @@ mqtt:
                 topic: plug001/up
                 payload: "off"
 
-  # 接收巴法云控制命令
   on_message:
     - topic: plug001
       then:
@@ -116,13 +124,6 @@ mqtt:
             } else if (x == "off" || x == "OFF" || x == "0") {
               id(relay).turn_off();
             }
-
-# ================= 全局变量 =================
-globals:
-  - id: wifi_led_blink
-    type: bool
-    restore_value: no
-    initial_value: 'false'
 
 # ================= 实体按键 =================
 binary_sensor:
@@ -139,7 +140,7 @@ binary_sensor:
     on_press:
       - switch.toggle: relay
 
-# ================= 开关控制 =================
+# ================= 开关 =================
 switch:
 
   # 1. 插座继电器 GPIO15
@@ -159,7 +160,6 @@ switch:
           payload: "off"
 
   # 2. GPIO12 独立指示灯
-  # 不再跟随继电器状态
   - platform: gpio
     id: relay_led
     name: "继电器指示灯"
@@ -168,7 +168,7 @@ switch:
       inverted: true
     restore_mode: RESTORE_DEFAULT_OFF
 
-  # 3. GPIO13 WiFi 指示灯硬件输出
+  # 3. GPIO13 WiFi 指示灯
   - platform: gpio
     id: wifi_led
     internal: true
@@ -187,26 +187,31 @@ select:
       - "关闭"
     initial_option: "自动"
     optimistic: true
-    restore_value: true
+    restore_value: false
 
     set_action:
       - lambda: |-
-          id(wifi_led_blink) = false;
-
-          if (x == "常亮") {
+          if (x == "自动") {
+            id(wifi_mode) = 0;
+            id(wifi_led_blink) = false;
+            id(wifi_led).turn_off();
+          } else if (x == "常亮") {
+            id(wifi_mode) = 1;
+            id(wifi_led_blink) = false;
             id(wifi_led).turn_on();
           } else {
+            id(wifi_mode) = 2;
+            id(wifi_led_blink) = false;
             id(wifi_led).turn_off();
           }
 
-# ================= 自动闪烁控制 =================
-# 仅在自动模式且 WiFi 断开时闪烁
+# ================= WiFi 自动闪烁 =================
 interval:
   - interval: 500ms
     then:
       - if:
           condition:
-            lambda: 'return id(wifi_led_mode).state == "自动";'
+            lambda: 'return id(wifi_mode) == 0;'
           then:
             - if:
                 condition:
@@ -221,21 +226,19 @@ interval:
                   - if:
                       condition:
                         lambda: 'return id(wifi_led_blink);'
-                      then:
-                        - switch.turn_on: wifi_led
-                      else:
-                        - switch.turn_off: wifi_led
+                    then:
+                      - switch.turn_on: wifi_led
+                    else:
+                      - switch.turn_off: wifi_led
 
-# ================= 传感器监控 =================
+# ================= 传感器 =================
 sensor:
 
-  # WiFi 信号强度
   - platform: wifi_signal
     id: wifi_db
     name: "WiFi信号强度1"
     update_interval: 60s
 
-  # WiFi 信号质量百分比
   - platform: template
     name: "WiFi信号质量2"
     unit_of_measurement: "%"
@@ -248,7 +251,6 @@ sensor:
       if (x >= -50) return 100;
       return 2.0f * (x + 100.0f);
 
-  # ESP8266 剩余堆内存
   - platform: template
     name: "剩余内存3"
     unit_of_measurement: "B"
@@ -257,7 +259,6 @@ sensor:
     lambda: |-
       return ESP.getFreeHeap();
 
-  # 设备运行时长
   - platform: uptime
     id: uptime_sensor
     name: "运行时长4"
