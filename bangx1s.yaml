@@ -1,0 +1,223 @@
+
+esphome:
+  name: ee
+  friendly_name: EE
+
+esp8266:
+  board: esp01_1m
+  restore_from_flash: true
+
+logger:
+  baud_rate: 0
+
+api:
+
+ota:
+  - platform: esphome
+    password: "替换为原OTA密码"
+
+wifi:
+  ssid: "CC"
+  password: "替换为原WiFi密码"
+  min_auth_mode: WPA2
+  reboot_timeout: 0s
+
+  on_connect:
+    then:
+      - lambda: |-
+          id(wifi_connected) = true;
+
+  on_disconnect:
+    then:
+      - lambda: |-
+          id(wifi_connected) = false;
+
+  ap:
+    ssid: "EE-Setup"
+    password: "替换为原备用热点密码"
+
+captive_portal:
+
+# 保留本地网页管理
+web_server:
+  port: 80
+  version: 3
+  include_internal: false
+
+# =========================
+# 全局状态
+# =========================
+
+globals:
+  - id: wifi_connected
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: wifi_mode
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: wifi_led_phase
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+# =========================
+# GPIO 输出
+# =========================
+
+output:
+  - platform: gpio
+    id: wifi_led_output
+    pin:
+      number: GPIO13
+      inverted: true
+
+# =========================
+# WiFi 灯状态控制
+# =========================
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // 0 = 自动
+          // 1 = 常亮
+          // 2 = 关闭
+
+          if (id(wifi_mode) == 1) {
+            id(wifi_led_output).turn_on();
+            return;
+          }
+
+          if (id(wifi_mode) == 2) {
+            id(wifi_led_output).turn_off();
+            return;
+          }
+
+          // 自动模式：联网熄灭
+          if (id(wifi_connected)) {
+            id(wifi_led_phase) = false;
+            id(wifi_led_output).turn_off();
+            return;
+          }
+
+          // 断网闪烁
+          id(wifi_led_phase) = !id(wifi_led_phase);
+
+          if (id(wifi_led_phase)) {
+            id(wifi_led_output).turn_on();
+          } else {
+            id(wifi_led_output).turn_off();
+          }
+
+# =========================
+# 实体按键
+# =========================
+
+binary_sensor:
+  - platform: gpio
+    id: button_input
+    internal: true
+
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+
+    filters:
+      - invert:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+
+    on_press:
+      - switch.toggle: relay
+
+# =========================
+# 插座及第一个指示灯
+# =========================
+
+switch:
+  # 插座继电器
+  - platform: gpio
+    id: relay
+    name: "插座开关"
+    pin: GPIO15
+
+  # GPIO12：独立电源指示灯
+  - platform: gpio
+    id: relay_led
+    name: "电源指示灯"
+    pin:
+      number: GPIO12
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+# =========================
+# WiFi 指示灯三种模式
+# =========================
+
+select:
+  - platform: template
+    id: wifi_led_mode
+    name: "WiFi指示灯模式"
+
+    options:
+      - "自动"
+      - "常亮"
+      - "关闭"
+
+    initial_option: "自动"
+    optimistic: true
+    restore_value: false
+
+    on_value:
+      then:
+        - lambda: |-
+            if (x == "自动") {
+              id(wifi_mode) = 0;
+            } else if (x == "常亮") {
+              id(wifi_mode) = 1;
+            } else {
+              id(wifi_mode) = 2;
+            }
+
+# =========================
+# WiFi 信号监测
+# =========================
+
+sensor:
+  - platform: wifi_signal
+    id: wifi_db
+    name: "WiFi信号_WiFiSignal"
+    update_interval: 60s
+
+  - platform: template
+    name: "WiFi质量_WiFiQuality"
+    unit_of_measurement: "%"
+    update_interval: 60s
+    lambda: |-
+      float x = id(wifi_db).state;
+
+      if (isnan(x)) return NAN;
+      if (x <= -100) return 0;
+      if (x >= -50) return 100;
+
+      return 2 * (x + 100);
+
+  # ESP8266 剩余内存
+  - platform: template
+    name: "剩余内存"
+    unit_of_measurement: "B"
+    update_interval: 60s
+    lambda: |-
+      return ESP.getFreeHeap();
+
+# =========================
+# 重启
+# =========================
+
+button:
+  - platform: restart
+    name: "重启设备"
