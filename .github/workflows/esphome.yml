@@ -8,8 +8,7 @@ on:
     branches-ignore:
       - 'cleanup/**'
     paths:
-      - "**/*.yaml"
-      - "**/*.yml"
+      - "*.yaml"
 
 permissions:
   contents: write
@@ -46,10 +45,7 @@ jobs:
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             mapfile -t FILES < <(
-              find . -type f \
-                \( -name "*.yaml" -o -name "*.yml" \) \
-                -not -path "./.git/*" \
-                | sort
+              find . -maxdepth 1 -type f -name "*.yaml" | sort
             )
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
             mapfile -t FILES < <(
@@ -60,10 +56,9 @@ jobs:
             )
           else
             mapfile -t FILES < <(
-              git diff --name-only "$BEFORE" "$SHA" -- \
-                '*.yaml' '*.yml' \
+              git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' \
                 | while IFS= read -r file; do
-                    [[ -f "$file" ]] && echo "$file"
+                    [[ "$file" != */* && -f "$file" ]] && echo "$file"
                   done
             )
           fi
