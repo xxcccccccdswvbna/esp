@@ -1,0 +1,36 @@
+name: Delete All GitHub Releases
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/delete-all-releases.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  delete-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 删除仓库全部 Releases（保留 Git 标签与源码）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -t RELEASE_IDS < <(
+            gh api --paginate "repos/${REPOSITORY}/releases?per_page=100" --jq '.[].id'
+          )
+
+          echo "检测到 ${#RELEASE_IDS[@]} 条 Release"
+          for id in "${RELEASE_IDS[@]}"; do
+            gh api --method DELETE "repos/${REPOSITORY}/releases/${id}"
+            echo "已删除 Release ID: ${id}"
+          done
+
+          echo "全部 Release 删除完成；Git tags、分支、源码和 YAML 均未删除。"
