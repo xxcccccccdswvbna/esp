@@ -1,0 +1,264 @@
+esphome:
+  name: bangxun-web-time
+  friendly_name: 邦训小萌1s 网页定时版
+
+esp8266:
+  board: esp01_1m
+  restore_from_flash: true
+
+logger:
+  baud_rate: 0
+
+# 如果不需要 Home Assistant 本地集成，强烈建议注释掉 api 以节省内存
+api:
+
+ota:
+  - platform: esphome
+    password: "chen1122"
+
+wifi:
+  ssid: "CC"
+  password: "chen1122"
+  min_auth_mode: WPA2
+  reboot_timeout: 0s
+  
+  # === 新增以下优化参数，彻底解决漫游与重连问题 ===
+  fast_connect: true      # 快速连接：直接连接第一个搜到的匹配 AP，不再扫描全局
+  output_power: 17.0dBm  # 适当降低发射功率（默认 20.0），能大幅减少芯片发热和无线网卡死锁率
+
+  ap:
+    ssid: "EE-Setup"
+    password: "12345678"
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+
+# ================= 默默守护网络稳定，不耗内存的时间组件 =================
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Asia/Shanghai
+    on_time:
+      - seconds: 0
+        minutes: /1
+        then:
+          - script.execute: timer_control
+
+mqtt:
+  broker: bemfa.com
+  port: 9501
+
+  # 巴法云私钥配置
+  username: "97109945d7e24559b3e4ca7a1f8ef160"
+  password: "97109945d7e24559b3e4ca7a1f8ef160"
+  client_id: "97109945d7e24559b3e4ca7a1f8ef160"
+
+  # 优化：增加心跳间隔，防止被服务器判定为超时掉线
+  keepalive: 30s 
+
+  discovery: false
+  birth_message: 
+  will_message: 
+
+  # 连接成功时同步状态
+  on_connect:
+    then:
+      - if:
+          condition:
+            switch.is_on: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "on"
+      - if:
+          condition:
+            switch.is_off: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "off"
+
+  # 接收控制指令
+  on_message:
+    - topic: plug001
+      then:
+        - lambda: |-
+            if (x == "on" || x == "ON" || x == "1") {
+              id(relay).turn_on();
+            } else if (x == "off" || x == "OFF" || x == "0") {
+              id(relay).turn_off();
+            }
+
+globals:
+  - id: off_timer
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(off_timer) > 0) {
+            id(off_timer) -= 1;
+            if (id(off_timer) <= 0) {
+              id(off_timer) = 0;
+              id(relay).turn_off();
+            }
+          }
+
+binary_sensor:
+  - platform: gpio
+    id: button_input
+    internal: true
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+    filters:
+      - invert:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+    on_press:
+      - switch.toggle: relay
+
+switch:
+  - platform: gpio
+    id: relay
+    name: "插座开关"
+    pin: GPIO15
+
+    on_turn_on:
+      - switch.turn_on: relay_led
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "on"
+
+    on_turn_off:
+      - switch.turn_off: relay_led
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "off"
+
+  - platform: gpio
+    id: relay_led
+    internal: true
+    pin:
+      number: GPIO12
+      inverted: true
+
+  - platform: gpio
+    id: wifi_led
+    name: "WiFi状态灯"
+    pin:
+      number: GPIO13
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+switch:
+  - platform: template
+    id: timer_enable
+    name: "定时启用"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+sensor:
+  - platform: uptime
+    id: uptime_sensor
+    name: "运行时长"
+    update_interval: 60s
+
+  - platform: template
+    name: "剩余倒计时(秒)"
+    lambda: |-
+      return id(off_timer);
+    update_interval: 1s
+
+script:
+  - id: timer_control
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(off_timer) > 0) return;
+          if (!id(timer_enable).state) return;
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) return;
+          int cur = now.hour * 60 + now.minute;
+          int start = (int)id(start_hour).state * 60 + (int)id(start_minute).state;
+          int end = (int)id(end_hour).state * 60 + (int)id(end_minute).state;
+          bool on;
+          if (start < end)
+            on = cur >= start && cur < end;
+          else
+            on = cur >= start || cur < end;
+          if (on) {
+            if (!id(relay).state) id(relay).turn_on();
+          } else {
+            if (id(relay).state) id(relay).turn_off();
+          }
+
+number:
+  - platform: template
+    id: start_hour
+    name: "开始小时"
+    min_value: 0
+    max_value: 23
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: start_minute
+    name: "开始分钟"
+    min_value: 0
+    max_value: 59
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: end_hour
+    name: "结束小时"
+    min_value: 0
+    max_value: 23
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: end_minute
+    name: "结束分钟"
+    min_value: 0
+    max_value: 59
+    step: 1
+    restore_value: true
+    optimistic: true
+
+button:
+  - platform: restart
+    name: "重启设备"
+
+  - platform: template
+    name: "30分钟关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 30 * 60;
+  - platform: template
+    name: "1小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 60 * 60;
+  - platform: template
+    name: "2小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 120 * 60;
+  - platform: template
+    name: "4小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 240 * 60;
+  - platform: template
+    name: "取消倒计时"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 0;
