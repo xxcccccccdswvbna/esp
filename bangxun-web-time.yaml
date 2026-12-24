@@ -1,6 +1,6 @@
 esphome:
-  name: 1s
-  friendly_name: 邦训小萌1s
+  name: bangxun-web-time
+  friendly_name: 邦训小萌1s 网页定时版
 
 esp8266:
   board: esp01_1m
@@ -34,13 +34,18 @@ captive_portal:
 
 web_server:
   port: 80
+  version: 3
 
 # ================= 默默守护网络稳定，不耗内存的时间组件 =================
 time:
   - platform: sntp
     id: sntp_time
     timezone: Asia/Shanghai
-    # 删除了所有 on_time 定时任务，它现在仅仅在底层为网络库提供时间同步，0 开销
+    on_time:
+      - seconds: 0
+        minutes: /1
+        then:
+          - script.execute: timer_control
 
 mqtt:
   broker: bemfa.com
@@ -86,6 +91,24 @@ mqtt:
             } else if (x == "off" || x == "OFF" || x == "0") {
               id(relay).turn_off();
             }
+
+globals:
+  - id: off_timer
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(off_timer) > 0) {
+            id(off_timer) -= 1;
+            if (id(off_timer) <= 0) {
+              id(off_timer) = 0;
+              id(relay).turn_off();
+            }
+          }
 
 binary_sensor:
   - platform: gpio
@@ -134,12 +157,107 @@ switch:
       inverted: true
     restore_mode: RESTORE_DEFAULT_ON
 
+  - platform: template
+    id: timer_enable
+    name: "定时启用"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
 sensor:
   - platform: uptime
     id: uptime_sensor
     name: "运行时长"
     update_interval: 60s
 
+  - platform: template
+    name: "剩余倒计时(秒)"
+    lambda: |-
+      return id(off_timer);
+    update_interval: 1s
+
+script:
+  - id: timer_control
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(off_timer) > 0) return;
+          if (!id(timer_enable).state) return;
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) return;
+          int cur = now.hour * 60 + now.minute;
+          int start = (int)id(start_hour).state * 60 + (int)id(start_minute).state;
+          int end = (int)id(end_hour).state * 60 + (int)id(end_minute).state;
+          bool on;
+          if (start < end)
+            on = cur >= start && cur < end;
+          else
+            on = cur >= start || cur < end;
+          if (on) {
+            if (!id(relay).state) id(relay).turn_on();
+          } else {
+            if (id(relay).state) id(relay).turn_off();
+          }
+
+number:
+  - platform: template
+    id: start_hour
+    name: "开始小时"
+    min_value: 0
+    max_value: 23
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: start_minute
+    name: "开始分钟"
+    min_value: 0
+    max_value: 59
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: end_hour
+    name: "结束小时"
+    min_value: 0
+    max_value: 23
+    step: 1
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: end_minute
+    name: "结束分钟"
+    min_value: 0
+    max_value: 59
+    step: 1
+    restore_value: true
+    optimistic: true
+
 button:
   - platform: restart
     name: "重启设备"
+
+  - platform: template
+    name: "30分钟关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 30 * 60;
+  - platform: template
+    name: "1小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 60 * 60;
+  - platform: template
+    name: "2小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 120 * 60;
+  - platform: template
+    name: "4小时关闭"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 240 * 60;
+  - platform: template
+    name: "取消倒计时"
+    on_press:
+      - lambda: |-
+          id(off_timer) = 0;

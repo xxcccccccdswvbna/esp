@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 
   push:
+    branches-ignore:
+      - 'cleanup/**'
     paths:
       - "**/*.yaml"
       - "**/*.yml"
