@@ -157,7 +157,6 @@ switch:
       inverted: true
     restore_mode: RESTORE_DEFAULT_ON
 
-switch:
   - platform: template
     id: timer_enable
     name: "定时启用"
