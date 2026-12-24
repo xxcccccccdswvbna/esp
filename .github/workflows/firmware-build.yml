@@ -37,15 +37,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t FILES < <(find . -maxdepth 1 -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -printf '%f\\n' | sort)
+          mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
           if (( ${#FILES[@]} == 0 )); then
             echo "没有找到根目录 ESPHome YAML 配置" >&2
             exit 1
           fi
-          JSON=$(printf '%s\\n' "${FILES[@]}" | jq -R -s -c 'split("\\n") | map(select(length > 0))')
+          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "configs=$JSON" >> "$GITHUB_OUTPUT"
           echo "本次将逐一编译以下配置："
-          printf ' - %s\\n' "${FILES[@]}"
+          printf ' - %s\n' "${FILES[@]}"
 
   build:
     needs: detect
