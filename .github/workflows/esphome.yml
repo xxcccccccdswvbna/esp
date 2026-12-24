@@ -20,7 +20,7 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     outputs:
-      files: \${{ steps.changed.outputs.files }}
+      files: ${{ steps.changed.outputs.files }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,9 +29,9 @@ jobs:
         id: changed
         shell: bash
         env:
-          EVENT_NAME: \${{ github.event_name }}
-          BEFORE: \${{ github.event.before }}
-          SHA: \${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" || "$BEFORE" =~ ^0+$ ]]; then
@@ -39,14 +39,14 @@ jobs:
           else
             mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
           fi
-          if (( \${#FILES[@]} == 0 )); then
+          if (( ${#FILES[@]} == 0 )); then
             echo "files=[]" >> "$GITHUB_OUTPUT"
           else
-            JSON=$(printf '%s\n' "\${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
             echo "files=$JSON" >> "$GITHUB_OUTPUT"
           fi
           echo "Selected root configurations:"
-          printf '%s\n' "\${FILES[@]}"
+          printf '%s\n' "${FILES[@]}"
 
   build:
     needs: detect
@@ -56,21 +56,21 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        yaml: \${{ fromJson(needs.detect.outputs.files) }}
+        yaml: ${{ fromJson(needs.detect.outputs.files) }}
     steps:
       - uses: actions/checkout@v4
       - name: Generate build metadata
         id: meta
         shell: bash
         env:
-          CONFIG: \${{ matrix.yaml }}
+          CONFIG: ${{ matrix.yaml }}
         run: |
           set -euo pipefail
-          NAME="\${CONFIG%.yaml}"
+          NAME="${CONFIG%.yaml}"
           BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
           TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-          SHORT_SHA="\${GITHUB_SHA:0:7}"
-          VERSION="\${FIRMWARE_VERSION}.\${GITHUB_RUN_NUMBER}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
           echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
@@ -91,28 +91,28 @@ jobs:
         id: compile
         uses: esphome/build-action@v7.0.0
         with:
-          yaml-file: \${{ matrix.yaml }}
-          version: \${{ env.ESPHOME_VERSION }}
+          yaml-file: ${{ matrix.yaml }}
+          version: ${{ env.ESPHOME_VERSION }}
       - name: Package firmware and metadata
         shell: bash
         env:
-          CONFIG_NAME: \${{ steps.meta.outputs.name }}
-          VERSION: \${{ steps.meta.outputs.version }}
-          TIME_TAG: \${{ steps.meta.outputs.time_tag }}
-          BUILD_TIME: \${{ steps.meta.outputs.build_time }}
-          SHORT_SHA: \${{ steps.meta.outputs.short_sha }}
-          CONFIG: \${{ matrix.yaml }}
+          CONFIG_NAME: ${{ steps.meta.outputs.name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TIME_TAG: ${{ steps.meta.outputs.time_tag }}
+          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          CONFIG: ${{ matrix.yaml }}
         run: |
           set -euo pipefail
           mkdir -p release
           mapfile -t BINS < <(find . -type f -name '*.bin' -not -path './release/*' -not -path '*/.platformio/*' | sort)
-          if (( \${#BINS[@]} == 0 )); then
+          if (( ${#BINS[@]} == 0 )); then
             echo "No firmware .bin files were produced." >&2
             exit 1
           fi
-          for file in "\${BINS[@]}"; do
+          for file in "${BINS[@]}"; do
             base=$(basename "$file")
-            cp "$file" "release/\${CONFIG_NAME}-v\${VERSION}-\${base%.bin}-\${TIME_TAG}.bin"
+            cp "$file" "release/${CONFIG_NAME}-v${VERSION}-${base%.bin}-${TIME_TAG}.bin"
           done
           cat > release/BUILD-INFO.txt <<EOF
           Configuration: $CONFIG
@@ -131,25 +131,25 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: \${{ steps.meta.outputs.name }}-v\${{ steps.meta.outputs.version }}-\${{ steps.meta.outputs.short_sha }}
+          name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
           path: release/*
           if-no-files-found: error
           retention-days: 30
       - name: Publish one Release per configuration
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.meta.outputs.name }}-v\${{ steps.meta.outputs.version }}-\${{ steps.meta.outputs.time_tag }}-\${{ steps.meta.outputs.short_sha }}
-          name: \${{ steps.meta.outputs.name }} v\${{ steps.meta.outputs.version }}
+          tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.time_tag }}-${{ steps.meta.outputs.short_sha }}
+          name: ${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}
           body: |
             ## Firmware build
-            - Configuration: \${{ matrix.yaml }}
-            - Version: \${{ steps.meta.outputs.version }}
-            - Build time: \${{ steps.meta.outputs.build_time }}
+            - Configuration: ${{ matrix.yaml }}
+            - Version: ${{ steps.meta.outputs.version }}
+            - Build time: ${{ steps.meta.outputs.build_time }}
             - Time zone: Asia/Shanghai (UTC+08:00)
-            - ESPHome: \${{ env.ESPHOME_VERSION }}
-            - Branch: \${{ github.ref_name }}
-            - Commit: \${{ github.sha }}
-            - GitHub Actions run: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+            - ESPHome: ${{ env.ESPHOME_VERSION }}
+            - Branch: ${{ github.ref_name }}
+            - Commit: ${{ github.sha }}
+            - GitHub Actions run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
             Firmware binaries are attached with their original ESPHome output type.
             See BUILD-INFO.txt for the complete build record.
