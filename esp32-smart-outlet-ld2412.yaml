@@ -316,3 +316,5 @@ interval:
           then:
             - logger.log: "LD2412 Restart"
             - button.press: ld2412_restart
+
+# Build validation: 2026-12-25

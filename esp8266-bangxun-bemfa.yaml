@@ -283,3 +283,5 @@ button:
     on_press:
       - lambda: |-
           id(off_timer) = 0;
+
+# Build validation: 2026-12-25
