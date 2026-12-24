@@ -13,7 +13,7 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     outputs:
-      configs: \${{ steps.scan.outputs.configs }}
+      configs: ${{ steps.scan.outputs.configs }}
     steps:
       - uses: actions/checkout@v4
       - name: Scan root YAML configurations only
@@ -22,11 +22,11 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t FILES < <(find . -maxdepth 1 -type f -name '*.yaml' -printf '%f\n' | sort)
-          if (( \${#FILES[@]} == 0 )); then
+          if (( ${#FILES[@]} == 0 )); then
             echo "No root YAML configurations found." >&2
             exit 1
           fi
-          JSON=$(printf '%s\n' "\${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "configs=$JSON" >> "$GITHUB_OUTPUT"
   validate:
     needs: detect
@@ -35,11 +35,11 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        config: \${{ fromJson(needs.detect.outputs.configs) }}
+        config: ${{ fromJson(needs.detect.outputs.configs) }}
     steps:
       - uses: actions/checkout@v4
       - name: Compile configuration
         uses: esphome/build-action@v7.0.0
         with:
-          yaml-file: \${{ matrix.config }}
-          version: \${{ env.ESPHOME_VERSION }}
+          yaml-file: ${{ matrix.config }}
+          version: ${{ env.ESPHOME_VERSION }}
