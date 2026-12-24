@@ -1,12 +1,10 @@
-
-name: Build & Release ESPHome
+name: ESPHome Build and Release
 
 on:
   workflow_dispatch:
-
   push:
-    branches-ignore:
-      - 'cleanup/**'
+    branches:
+      - main
     paths:
       - "*.yaml"
 
@@ -15,228 +13,145 @@ permissions:
 
 env:
   ESPHOME_VERSION: "2026.12.1"
-  FIRMWARE_VERSION: "1.1"
+  FIRMWARE_VERSION: "1.2"
+  TZ: Asia/Shanghai
 
 jobs:
-
-  # ==========================================
-  # 1. 检测需要编译的 YAML
-  # ==========================================
   detect:
     runs-on: ubuntu-latest
-
     outputs:
-      files: ${{ steps.changed.outputs.files }}
-
+      files: \${{ steps.changed.outputs.files }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: 检测 YAML 文件
+      - name: Detect root ESPHome configurations
         id: changed
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          SHA: ${{ github.sha }}
+          EVENT_NAME: \${{ github.event_name }}
+          BEFORE: \${{ github.event.before }}
+          SHA: \${{ github.sha }}
         run: |
           set -euo pipefail
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            mapfile -t FILES < <(
-              find . -maxdepth 1 -type f -name "*.yaml" | sort
-            )
-          elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(
-              find . -maxdepth 1 -type f -name "*.yaml" | sort
-            )
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$BEFORE" =~ ^0+$ ]]; then
+            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
           else
-            mapfile -t FILES < <(
-              git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' \
-                | while IFS= read -r file; do
-                    [[ "$file" != */* && -f "$file" ]] && echo "$file"
-                  done
-            )
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
           fi
+          if (( \${#FILES[@]} == 0 )); then
+            echo "files=[]" >> "$GITHUB_OUTPUT"
+          else
+            JSON=$(printf '%s\n' "\${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            echo "files=$JSON" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Selected root configurations:"
+          printf '%s\n' "\${FILES[@]}"
 
-          JSON=$(printf '%s\n' "${FILES[@]}" \
-            | jq -R -s -c 'split("\n") | map(select(length > 0))')
-
-          echo "files=$JSON" >> "$GITHUB_OUTPUT"
-
-          echo "本次待编译文件："
-          printf '%s\n' "${FILES[@]}"
-
-  # ==========================================
-  # 2. 矩阵编译
-  # ==========================================
   build:
     needs: detect
-
     if: needs.detect.outputs.files != '[]'
-
     runs-on: ubuntu-latest
-
     strategy:
       fail-fast: false
-      max-parallel: 4
-
+      max-parallel: 2
       matrix:
-        yaml: ${{ fromJson(needs.detect.outputs.files) }}
-
+        yaml: \${{ fromJson(needs.detect.outputs.files) }}
     steps:
-
       - uses: actions/checkout@v4
-
-      # =============================
-      # 编译时间和版本
-      # =============================
-      - name: 生成固件版本信息
-        id: version
+      - name: Generate build metadata
+        id: meta
         shell: bash
+        env:
+          CONFIG: \${{ matrix.yaml }}
         run: |
           set -euo pipefail
-
-          BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %z')
+          NAME="\${CONFIG%.yaml}"
+          BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
           TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-
-          SHORT_SHA="${GITHUB_SHA:0:7}"
-
-          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
-          FULL_VERSION="${VERSION}-build.${GITHUB_RUN_NUMBER}"
-
+          SHORT_SHA="\${GITHUB_SHA:0:7}"
+          VERSION="\${FIRMWARE_VERSION}.\${GITHUB_RUN_NUMBER}"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
           echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "full_version=$FULL_VERSION" >> "$GITHUB_OUTPUT"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-
-          echo "固件版本：$FULL_VERSION"
-          echo "编译时间：$BUILD_TIME"
-          echo "Git提交：$SHORT_SHA"
-
-      # =============================
-      # 缓存 PlatformIO
-      # =============================
-      - name: 缓存 PlatformIO
-        uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-${{ hashFiles(matrix.yaml) }}
-          restore-keys: |
-            ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-
-
-      # =============================
-      # ESPHome 编译
-      # =============================
-      - name: 编译 ESPHome
-        id: build
+          {
+            echo "### Build metadata"
+            echo "- Configuration: $CONFIG"
+            echo "- Firmware version: $VERSION"
+            echo "- Build time: $BUILD_TIME"
+            echo "- Time zone: Asia/Shanghai (UTC+08:00)"
+            echo "- ESPHome: $ESPHOME_VERSION"
+            echo "- Branch: $GITHUB_REF_NAME"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile ESPHome
+        id: compile
         uses: esphome/build-action@v7.0.0
         with:
-          yaml-file: ${{ matrix.yaml }}
-          version: ${{ env.ESPHOME_VERSION }}
-
-          substitutions: |
-            firmware_version=${{ steps.version.outputs.full_version }}
-            build_time=${{ steps.version.outputs.build_time }}
-            git_commit=${{ steps.version.outputs.short_sha }}
-
-      # =============================
-      # 整理固件
-      # =============================
-      - name: 整理固件
+          yaml-file: \${{ matrix.yaml }}
+          version: \${{ env.ESPHOME_VERSION }}
+      - name: Package firmware and metadata
         shell: bash
         env:
-          NODE: ${{ steps.build.outputs.original-name }}
-          VERSION: ${{ steps.version.outputs.full_version }}
-          TIME_TAG: ${{ steps.version.outputs.time_tag }}
+          CONFIG_NAME: \${{ steps.meta.outputs.name }}
+          VERSION: \${{ steps.meta.outputs.version }}
+          TIME_TAG: \${{ steps.meta.outputs.time_tag }}
+          BUILD_TIME: \${{ steps.meta.outputs.build_time }}
+          SHORT_SHA: \${{ steps.meta.outputs.short_sha }}
+          CONFIG: \${{ matrix.yaml }}
         run: |
           set -euo pipefail
-
           mkdir -p release
-
-          echo "查找编译生成的固件..."
-
-          FACTORY=$(find . -type f \
-            -name "*.factory.bin" \
-            -not -path "./release/*" \
-            -print -quit)
-
-          OTA=$(find . -type f \
-            -name "*.ota.bin" \
-            -not -path "./release/*" \
-            -print -quit)
-
-          if [[ -z "$FACTORY" ]]; then
-            echo "错误：未找到 factory.bin"
-            find . -type f -name "*.bin"
+          mapfile -t BINS < <(find . -type f -name '*.bin' -not -path './release/*' -not -path '*/.platformio/*' | sort)
+          if (( \${#BINS[@]} == 0 )); then
+            echo "No firmware .bin files were produced." >&2
             exit 1
           fi
-
-          if [[ -z "$OTA" ]]; then
-            echo "错误：未找到 ota.bin"
-            find . -type f -name "*.bin"
-            exit 1
-          fi
-
-          cp "$FACTORY" \
-            "release/${NODE}-v${VERSION}-factory-${TIME_TAG}.bin"
-
-          cp "$OTA" \
-            "release/${NODE}-v${VERSION}-ota-${TIME_TAG}.bin"
-
-          echo "固件文件："
+          for file in "\${BINS[@]}"; do
+            base=$(basename "$file")
+            cp "$file" "release/\${CONFIG_NAME}-v\${VERSION}-\${base%.bin}-\${TIME_TAG}.bin"
+          done
+          cat > release/BUILD-INFO.txt <<EOF
+          Configuration: $CONFIG
+          Firmware version: $VERSION
+          Build time: $BUILD_TIME
+          Time zone: Asia/Shanghai (UTC+08:00)
+          ESPHome version: $ESPHOME_VERSION
+          Git branch: $GITHUB_REF_NAME
+          Git commit: $GITHUB_SHA
+          Git short commit: $SHORT_SHA
+          GitHub Actions run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Binary files:
+          $(find release -maxdepth 1 -type f -name '*.bin' -printf '%f\n' | sort)
+          EOF
           ls -lh release
-
-      # =============================
-      # 保存 Artifact
-      # =============================
-      - name: 上传编译产物
+      - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.build.outputs.original-name }}-${{ steps.version.outputs.full_version }}
-          path: release/*.bin
+          name: \${{ steps.meta.outputs.name }}-v\${{ steps.meta.outputs.version }}-\${{ steps.meta.outputs.short_sha }}
+          path: release/*
+          if-no-files-found: error
           retention-days: 30
-
-      # =============================
-      # 发布 GitHub Release
-      # =============================
-      - name: 发布 Release
+      - name: Publish one Release per configuration
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.build.outputs.original-name }}-${{ steps.version.outputs.full_version }}-${{ steps.version.outputs.short_sha }}
-          name: ${{ steps.build.outputs.original-name }} ${{ steps.version.outputs.full_version }}
+          tag_name: \${{ steps.meta.outputs.name }}-v\${{ steps.meta.outputs.version }}-\${{ steps.meta.outputs.time_tag }}-\${{ steps.meta.outputs.short_sha }}
+          name: \${{ steps.meta.outputs.name }} v\${{ steps.meta.outputs.version }}
           body: |
-            # ESPHome 自动编译固件
+            ## Firmware build
+            - Configuration: \${{ matrix.yaml }}
+            - Version: \${{ steps.meta.outputs.version }}
+            - Build time: \${{ steps.meta.outputs.build_time }}
+            - Time zone: Asia/Shanghai (UTC+08:00)
+            - ESPHome: \${{ env.ESPHOME_VERSION }}
+            - Branch: \${{ github.ref_name }}
+            - Commit: \${{ github.sha }}
+            - GitHub Actions run: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
 
-            ## 设备
-            ${{ steps.build.outputs.original-name }}
-
-            ## 固件版本
-            ${{ steps.version.outputs.full_version }}
-
-            ## ESPHome 版本
-            ${{ env.ESPHOME_VERSION }}
-
-            ## 编译时间（北京时间）
-            ${{ steps.version.outputs.build_time }}
-
-            ## Git 提交
-            ${{ github.sha }}
-
-            ## 固件说明
-
-            - factory.bin：首次烧录使用
-            - ota.bin：OTA 更新使用
-
-            ## 编译来源
-            GitHub Actions #${{ github.run_number }}
-
-          files: |
-            release/*.bin
-
-          overwrite_files: true
-
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            Firmware binaries are attached with their original ESPHome output type.
+            See BUILD-INFO.txt for the complete build record.
+          files: release/*
+          fail_on_unmatched_files: true

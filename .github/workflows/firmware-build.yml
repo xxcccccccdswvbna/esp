@@ -1,151 +1,45 @@
-name: ESPHome Firmware CI
+name: ESPHome Manual Validation
 
 on:
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: "构建成功后是否为每个配置创建独立 Release（验证阶段请保持 false）"
-        required: true
-        type: boolean
-        default: false
-  push:
-    branches:
-      - "cleanup/**"
-    paths:
-      - "*.yaml"
-      - "*.yml"
-      - ".github/workflows/firmware-build.yml"
-      - "docs/**"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   ESPHOME_VERSION: "2026.12.1"
-  FIRMWARE_VERSION: "1.1"
-  TZ: Asia/Shanghai
 
 jobs:
   detect:
     runs-on: ubuntu-latest
     outputs:
-      configs: ${{ steps.scan.outputs.configs }}
+      configs: \${{ steps.scan.outputs.configs }}
     steps:
       - uses: actions/checkout@v4
-      - name: 扫描固件配置
+      - name: Scan root YAML configurations only
         id: scan
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
-          if (( ${#FILES[@]} == 0 )); then
-            echo "没有找到根目录 ESPHome YAML 配置" >&2
+          mapfile -t FILES < <(find . -maxdepth 1 -type f -name '*.yaml' -printf '%f\n' | sort)
+          if (( \${#FILES[@]} == 0 )); then
+            echo "No root YAML configurations found." >&2
             exit 1
           fi
-          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          JSON=$(printf '%s\n' "\${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "configs=$JSON" >> "$GITHUB_OUTPUT"
-          echo "本次将逐一编译以下配置："
-          printf ' - %s\n' "${FILES[@]}"
-
-  build:
+  validate:
     needs: detect
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
-        config: ${{ fromJson(needs.detect.outputs.configs) }}
+        config: \${{ fromJson(needs.detect.outputs.configs) }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: 生成北京时间版本信息
-        id: meta
-        shell: bash
-        env:
-          CONFIG: ${{ matrix.config }}
-        run: |
-          set -euo pipefail
-          NAME="${CONFIG%.*}"
-          BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
-          TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-          SHORT_SHA="${GITHUB_SHA:0:7}"
-          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
-          echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-          {
-            echo "### 固件构建信息"
-            echo "- 配置：$CONFIG"
-            echo "- 固件版本：$VERSION"
-            echo "- 构建时间（北京时间）：$BUILD_TIME"
-            echo "- Commit：$GITHUB_SHA"
-            echo "- ESPHome：$ESPHOME_VERSION"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 编译 ESPHome
-        id: compile
+      - name: Compile configuration
         uses: esphome/build-action@v7.0.0
         with:
-          yaml-file: ${{ matrix.config }}
-          version: ${{ env.ESPHOME_VERSION }}
-          substitutions: |
-            firmware_version=${{ steps.meta.outputs.version }}
-            build_time=${{ steps.meta.outputs.build_time }}
-            git_commit=${{ steps.meta.outputs.short_sha }}
-
-      - name: 整理并检查固件产物
-        id: package
-        shell: bash
-        env:
-          CONFIG_NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          TIME_TAG: ${{ steps.meta.outputs.time_tag }}
-        run: |
-          set -euo pipefail
-          mkdir -p release
-          mapfile -t BINS < <(find . -type f -name '*.bin' -not -path './release/*' | sort)
-          if (( ${#BINS[@]} == 0 )); then
-            echo "编译结束但没有找到任何 .bin 固件文件" >&2
-            exit 1
-          fi
-          for file in "${BINS[@]}"; do
-            base=$(basename "$file")
-            cp "$file" "release/${CONFIG_NAME}-v${VERSION}-${base%.bin}-${TIME_TAG}.bin"
-          done
-          echo "files_found=${#BINS[@]}" >> "$GITHUB_OUTPUT"
-          ls -lh release
-          {
-            echo "- 固件产物数量：${#BINS[@]}"
-            echo "- 文件列表："
-            for file in release/*.bin; do echo "  - $(basename "$file")"; done
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 上传构建产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
-          path: release/*.bin
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: 发布独立 Release（仅手动明确开启时）
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.time_tag }}-${{ steps.meta.outputs.short_sha }}
-          name: ${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}（${{ steps.meta.outputs.time_tag }}）
-          body: |
-            ## 固件信息
-            - 配置：${{ matrix.config }}
-            - 版本：${{ steps.meta.outputs.version }}
-            - 构建时间（北京时间）：${{ steps.meta.outputs.build_time }}
-            - ESPHome：${{ env.ESPHOME_VERSION }}
-            - Commit：${{ github.sha }}
-
-            ## 固件文件
-            - factory / merged 类文件：用于首次烧录（具体以芯片和文件类型为准）
-            - OTA 类文件：用于设备在线升级（仅当产物确实包含 OTA 文件时）
-          files: release/*.bin
-          fail_on_unmatched_files: true
+          yaml-file: \${{ matrix.config }}
+          version: \${{ env.ESPHOME_VERSION }}
