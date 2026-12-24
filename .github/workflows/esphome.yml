@@ -49,10 +49,7 @@ jobs:
             )
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
             mapfile -t FILES < <(
-              find . -type f \
-                \( -name "*.yaml" -o -name "*.yml" \) \
-                -not -path "./.git/*" \
-                | sort
+              find . -maxdepth 1 -type f -name "*.yaml" | sort
             )
           else
             mapfile -t FILES < <(
