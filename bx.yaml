@@ -266,4 +266,4 @@ button:
   - platform: restart
     name: "重启设备"
 
-# CI matrix refresh: 2026-12-25
+# CI matrix refresh: validate OTA and factory assets 2026-12-25

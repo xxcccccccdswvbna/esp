@@ -86,30 +86,39 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # Arduino uses firmware.bin; ESP-IDF uses firmware.ota.bin.
-          mapfile -t OTA_FILES < <(find .esphome/build -type f \( -name 'firmware.bin' -o -name 'firmware.ota.bin' \) -size +0c | sort)
-          if (( \${#OTA_FILES[@]} != 1 )); then
-            echo "ERROR: 预期找到一个 OTA 固件，实际找到 \${#OTA_FILES[@]} 个"
-            printf '%s\n' "\${OTA_FILES[@]}"
+          # 优先使用 ESPHome 明确生成的 OTA 镜像；兼容旧版输出名 firmware.bin。
+          mapfile -t OTA_FILES < <(find .esphome/build -type f -name 'firmware.ota.bin' -size +0c | sort)
+          if (( ${#OTA_FILES[@]} == 0 )); then
+            mapfile -t OTA_FILES < <(find .esphome/build -type f -name 'firmware.bin' -size +0c | sort)
+          fi
+          if (( ${#OTA_FILES[@]} != 1 )); then
+            echo "ERROR: 预期找到一个 OTA 固件，实际找到 ${#OTA_FILES[@]} 个"
+            printf '%s\n' "${OTA_FILES[@]}"
             find .esphome/build -type f -name '*.bin' -size +0c -print
             exit 1
           fi
-          BUILD_DIR="$(dirname "\${OTA_FILES[0]}")"
+
+          mapfile -t FACTORY_FILES < <(find .esphome/build -type f -name 'firmware.factory.bin' -size +0c | sort)
+          if (( ${#FACTORY_FILES[@]} != 1 )); then
+            echo "ERROR: 预期找到一个真实 factory 固件，实际找到 ${#FACTORY_FILES[@]} 个"
+            printf '%s\n' "${FACTORY_FILES[@]}"
+            find .esphome/build -type f -name '*.bin' -size +0c -print
+            exit 1
+          fi
+
           mkdir -p out
           cp "${OTA_FILES[0]}" "out/${LABEL}-r${RUN_NUMBER}.bin"
-          if [[ -s "$BUILD_DIR/firmware.factory.bin" ]]; then
-            cp "$BUILD_DIR/firmware.factory.bin" "out/${LABEL}-r${RUN_NUMBER}.factory.bin"
-          else
-            echo "NOTICE: ESPHome 本次未生成 factory 镜像；不复制 OTA 文件冒充 factory。"
-          fi
-          echo "本配置实际产物："
+          cp "${FACTORY_FILES[0]}" "out/${LABEL}-r${RUN_NUMBER}.factory.bin"
+          echo "本配置实际产物（OTA + Factory）："
           ls -lh out/
           test -s "out/${LABEL}-r${RUN_NUMBER}.bin"
+          test -s "out/${LABEL}-r${RUN_NUMBER}.factory.bin"
+          test "$(find out -maxdepth 1 -type f -name '*.bin' | wc -l)" -eq 2
       - name: 上传本配置固件
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.label }}
-          path: out/*.bin
+          path: out/
           if-no-files-found: error
           retention-days: 30
 
@@ -148,8 +157,30 @@ jobs:
             echo "- `.factory.bin`：首次 USB/串口烧录（仅在 ESPHome 实际生成时提供）。"
             echo
             echo "每个配置单独编译、单独 Artifact；全部配置成功后才发布本 Release。"
+            echo "Source code (zip) 与 Source code (tar.gz) 由 GitHub 根据本次 Tag 自动生成。"
           } > RELEASE_BODY.md
-          find out -maxdepth 1 -type f -name '*.bin' -size +0c | grep -q .
+          export MATRIX_JSON='${{ needs.prepare.outputs.matrix }}'
+          export RUN_NUMBER='${{ github.run_number }}'
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          matrix = json.loads(os.environ['MATRIX_JSON'])
+          run = os.environ['RUN_NUMBER']
+          out = Path('out')
+          if not matrix.get('include'):
+              raise SystemExit('ERROR: 构建矩阵为空，禁止发布')
+          for item in matrix['include']:
+              label = item['label']
+              for suffix in ('.bin', '.factory.bin'):
+                  path = out / f'{label}-r{run}{suffix}'
+                  if not path.is_file() or path.stat().st_size == 0:
+                      raise SystemExit(f'ERROR: 发布文件缺失或为空：{path}')
+          expected = len(matrix['include']) * 2
+          actual = len(list(out.glob('*.bin')))
+          if actual != expected:
+              raise SystemExit(f'ERROR: 预期 {expected} 个固件文件，实际 {actual} 个')
+          print(f'验证通过：{len(matrix["include"])} 个配置，共 {actual} 个固件文件。')
+          PY
       - name: 发布固件
         uses: softprops/action-gh-release@v2
         with:

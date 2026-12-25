@@ -199,7 +199,7 @@ switch:
 
   - platform: gpio
     id: relay_led
-    name: "继电器指示灯"
+    name: "继电器指示灯 LED"
     pin:
       number: GPIO12
       inverted: true
@@ -214,7 +214,7 @@ switch:
 
   - platform: template
     id: daily_timer_switch
-    name: "每日定时启用"
+    name: "每日定时启用 Daily"
     lambda: |-
       return id(daily_enabled);
     turn_on_action:
@@ -256,7 +256,7 @@ select:
 
 number:
   - platform: template
-    name: "倒计时开启分钟"
+    name: "倒计时开启分钟 ON"
     id: timer_on_minutes
     min_value: 1
     max_value: 1440
@@ -273,7 +273,7 @@ number:
           id(countdown_active) = true;
 
   - platform: template
-    name: "倒计时关闭分钟"
+    name: "倒计时关闭分钟 OFF"
     id: timer_off_minutes
     min_value: 1
     max_value: 1440
@@ -290,7 +290,7 @@ number:
           id(countdown_active) = true;
 
   - platform: template
-    name: "每日开启小时"
+    name: "每日开启小时 ONH"
     id: daily_on_hour_number
     min_value: 0
     max_value: 23
@@ -303,7 +303,7 @@ number:
           id(daily_on_hour) = (int)x;
 
   - platform: template
-    name: "每日开启分钟"
+    name: "每日开启分钟 ONM"
     id: daily_on_minute_number
     min_value: 0
     max_value: 59
@@ -316,7 +316,7 @@ number:
           id(daily_on_minute) = (int)x;
 
   - platform: template
-    name: "每日关闭小时"
+    name: "每日关闭小时 OFFH"
     id: daily_off_hour_number
     min_value: 0
     max_value: 23
@@ -329,7 +329,7 @@ number:
           id(daily_off_hour) = (int)x;
 
   - platform: template
-    name: "每日关闭分钟"
+    name: "每日关闭分钟 OFFM"
     id: daily_off_minute_number
     min_value: 0
     max_value: 59
@@ -457,4 +457,4 @@ interval:
                   id(relay).turn_off();
                 }
 
-# CI matrix refresh: 2026-12-25
+# CI matrix refresh: validate OTA and factory assets 2026-12-25
