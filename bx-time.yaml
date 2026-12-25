@@ -457,3 +457,4 @@ interval:
                   id(relay).turn_off();
                 }
 
+# CI matrix refresh: 2026-12-25
