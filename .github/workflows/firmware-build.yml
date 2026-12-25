@@ -3,8 +3,13 @@ name: ESPHome Firmware CI
 on:
   workflow_dispatch:
     inputs:
+      config:
+        description: "指定要编译的 YAML 文件；all 表示全部配置"
+        required: true
+        type: string
+        default: "all"
       publish_release:
-        description: "构建成功后是否为每个配置创建独立 Release（验证阶段请保持 false）"
+        description: "构建成功后是否为该配置创建独立 Release（验证阶段请保持 false）"
         required: true
         type: boolean
         default: false
@@ -34,20 +39,41 @@ jobs:
       configs: ${{ steps.scan.outputs.configs }}
     steps:
       - uses: actions/checkout@v4
-      - name: 扫描固件配置
+        with:
+          fetch-depth: 0
+      - name: 检测本次需要编译的配置
         id: scan
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          REQUESTED_CONFIG: ${{ inputs.config }}
         run: |
           set -euo pipefail
-          mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
-          if (( ${#FILES[@]} == 0 )); then
-            echo "没有找到根目录 ESPHome YAML 配置" >&2
-            exit 1
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$REQUESTED_CONFIG" == "all" ]]; then
+              mapfile -t FILES < <(find . -maxdepth 1 -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -printf '%f\\n' | sort)
+            else
+              [[ -f "$REQUESTED_CONFIG" ]] || { echo "配置文件不存在：$REQUESTED_CONFIG" >&2; exit 1; }
+              FILES=("$REQUESTED_CONFIG")
+            fi
+          elif [[ "$BEFORE" =~ ^0+$ ]]; then
+            mapfile -t FILES < <(find . -maxdepth 1 -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -printf '%f\\n' | sort)
+          else
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' '*.yml' \\
+              | grep -vE '/' \\
+              | while IFS= read -r file; do [[ -f "$file" ]] && printf '%s\\n' "$file"; done \\
+              | sort -u)
           fi
-          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          JSON=$(printf '%s\\n' "${FILES[@]}" | jq -R -s -c 'split("\\n") | map(select(length > 0))')
           echo "configs=$JSON" >> "$GITHUB_OUTPUT"
-          echo "本次将逐一编译以下配置："
-          printf ' - %s\n' "${FILES[@]}"
+          if (( ${#FILES[@]} == 0 )); then
+            echo "本次没有修改 ESPHome YAML，不启动固件编译。"
+          else
+            echo "本次只编译以下变更配置："
+            printf ' - %s\\n' "${FILES[@]}"
+          fi
 
   build:
     needs: detect
