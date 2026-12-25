@@ -46,22 +46,22 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$REQUESTED_CONFIG" == "all" ]]; then
-              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
+              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
             else
               [[ "$REQUESTED_CONFIG" == *.yaml && "$REQUESTED_CONFIG" != */* && -f "$REQUESTED_CONFIG" ]] || { echo "配置不存在：$REQUESTED_CONFIG"; exit 1; }
               FILES=("$REQUESTED_CONFIG")
             fi
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
+            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
           else
-            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\\n' "$f"; done | sort -u)
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
           fi
           python - "${FILES[@]}" <<'PY' >> "$GITHUB_OUTPUT"
           import json, sys
           files = sys.argv[1:]
           print("matrix=" + json.dumps({"include": [{"config": f, "label": f.removesuffix(".yaml")} for f in files]}))
           PY
-          printf '本次配置：%s\\n' "${FILES[*]}"
+          printf '本次配置：%s\n' "${FILES[*]}"
           (( ${#FILES[@]} > 0 )) || echo "本次没有需要编译的 YAML。"
 
   build:
@@ -90,7 +90,7 @@ jobs:
           mapfile -t OTA_FILES < <(find .esphome/build -type f -path '*/.pioenvs/*/firmware.bin' -size +0c)
           if (( ${#OTA_FILES[@]} != 1 )); then
             echo "ERROR: 预期找到一个 firmware.bin，实际找到 ${#OTA_FILES[@]} 个"
-            printf '%s\\n' "${OTA_FILES[@]}"
+            printf '%s\n' "${OTA_FILES[@]}"
             exit 1
           fi
           BUILD_DIR="$(dirname "${OTA_FILES[0]}")"
@@ -114,7 +114,7 @@ jobs:
 
   release:
     needs: [prepare, build]
-    if: needs.prepare.outputs.matrix != ''
+    if: contains(needs.prepare.outputs.matrix, '"config"')
     runs-on: ubuntu-latest
     steps:
       - name: 下载全部配置固件
