@@ -458,3 +458,4 @@ interval:
                            now.minute == id(daily_off_minute)) {
                   id(relay).turn_off();
                 }
+

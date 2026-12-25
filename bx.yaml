@@ -265,3 +265,4 @@ sensor:
 button:
   - platform: restart
     name: "重启设备"
+
