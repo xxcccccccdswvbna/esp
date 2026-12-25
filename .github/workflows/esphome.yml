@@ -1,6 +1,11 @@
-name: ESPHome Build and Release
+name: Build and Release
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "*.yaml"
+      - ".github/workflows/esphome.yml"
   workflow_dispatch:
     inputs:
       config:
@@ -8,31 +13,29 @@ on:
         required: true
         type: string
         default: "all"
-  push:
-    branches: [main]
-    paths:
-      - "*.yaml"
-      - "scripts/package_firmware.py"
 
 permissions:
   contents: write
 
+concurrency:
+  group: esphome-build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   ESPHOME_VERSION: "2026.12.1"
-  FIRMWARE_VERSION: "1.2"
   TZ: Asia/Shanghai
 
 jobs:
-  detect:
+  prepare:
     runs-on: ubuntu-latest
     outputs:
-      files: ${{ steps.changed.outputs.files }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: 选择需要编译的配置
-        id: changed
+      - name: 生成并检查构建矩阵
+        id: matrix
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -43,103 +46,116 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$REQUESTED_CONFIG" == "all" ]]; then
-              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
+              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
             else
-              if [[ "$REQUESTED_CONFIG" == */* || "$REQUESTED_CONFIG" != *.yaml || ! -f "$REQUESTED_CONFIG" ]]; then
-                echo "配置文件不存在或路径不正确：$REQUESTED_CONFIG" >&2
-                exit 1
-              fi
+              [[ "$REQUESTED_CONFIG" == *.yaml && "$REQUESTED_CONFIG" != */* && -f "$REQUESTED_CONFIG" ]] || { echo "配置不存在：$REQUESTED_CONFIG"; exit 1; }
               FILES=("$REQUESTED_CONFIG")
             fi
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
+            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
           else
-            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\\n' "$f"; done | sort -u)
           fi
-          if (( ${#FILES[@]} == 0 )); then
-            echo "files=[]" >> "$GITHUB_OUTPUT"
-          else
-            JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
-            echo "files=$JSON" >> "$GITHUB_OUTPUT"
-          fi
-          printf '本次编译配置：\n'
-          printf '%s\n' "${FILES[@]}"
+          python - "${FILES[@]}" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          files = sys.argv[1:]
+          print("matrix=" + json.dumps({"include": [{"config": f, "label": f.removesuffix(".yaml")} for f in files]}))
+          PY
+          printf '本次配置：%s\\n' "${FILES[*]}"
+          (( ${#FILES[@]} > 0 )) || echo "本次没有需要编译的 YAML。"
 
   build:
-    needs: detect
-    if: needs.detect.outputs.files != '[]'
+    needs: prepare
+    if: needs.prepare.outputs.matrix != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 2
-      matrix:
-        yaml: ${{ fromJson(needs.detect.outputs.files) }}
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - name: 生成版本信息
-        id: meta
-        shell: bash
-        env:
-          CONFIG: ${{ matrix.yaml }}
-        run: |
-          set -euo pipefail
-          NAME="${CONFIG%.yaml}"
-          BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
-          TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
-          echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
-      - name: 编译 ESPHome
-        uses: esphome/build-action@v7.0.0
+      - uses: actions/setup-python@v5
         with:
-          yaml-file: ${{ matrix.yaml }}
-          version: ${{ env.ESPHOME_VERSION }}
-      - name: 整理首次烧录和 OTA 固件
+          python-version: "3.11"
+      - name: 安装 ESPHome
+        run: pip install "esphome==${{ env.ESPHOME_VERSION }}"
+      - name: 编译固件
+        run: esphome compile "${{ matrix.config }}"
+      - name: 检查并收集固件
         shell: bash
         env:
-          CONFIG: ${{ matrix.yaml }}
-          CONFIG_NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          TIME_TAG: ${{ steps.meta.outputs.time_tag }}
-          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
+          LABEL: ${{ matrix.label }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          python3 scripts/package_firmware.py \
-            --config "$CONFIG" \
-            --config-name "$CONFIG_NAME" \
-            --version "$VERSION" \
-            --build-time "$BUILD_TIME" \
-            --time-tag "$TIME_TAG" \
-            --esphome-version "$ESPHOME_VERSION" \
-            --branch "$GITHUB_REF_NAME" \
-            --commit "$GITHUB_SHA"
-          test -s release/factory.bin
-          test -s release/ota.bin
-          test "$(find release -maxdepth 1 -type f | wc -l)" -eq 2
-      - name: 上传两个固件文件
+          mapfile -t OTA_FILES < <(find .esphome/build -type f -path '*/.pioenvs/*/firmware.bin' -size +0c)
+          if (( ${#OTA_FILES[@]} != 1 )); then
+            echo "ERROR: 预期找到一个 firmware.bin，实际找到 ${#OTA_FILES[@]} 个"
+            printf '%s\\n' "${OTA_FILES[@]}"
+            exit 1
+          fi
+          BUILD_DIR="$(dirname "${OTA_FILES[0]}")"
+          mkdir -p out
+          cp "${OTA_FILES[0]}" "out/${LABEL}-r${RUN_NUMBER}.bin"
+          if [[ -s "$BUILD_DIR/firmware.factory.bin" ]]; then
+            cp "$BUILD_DIR/firmware.factory.bin" "out/${LABEL}-r${RUN_NUMBER}.factory.bin"
+          else
+            echo "NOTICE: ESPHome 本次未生成 factory 镜像；不复制 OTA 文件冒充 factory。"
+          fi
+          echo "本配置实际产物："
+          ls -lh out/
+          test -s "out/${LABEL}-r${RUN_NUMBER}.bin"
+      - name: 上传本配置固件
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}
-          path: |
-            release/factory.bin
-            release/ota.bin
+          name: firmware-${{ matrix.label }}
+          path: out/*.bin
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部配置固件
+        uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: firmware-*
+          merge-multiple: true
+      - name: 生成发布标签
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="main-v${{ github.run_number }}-$(TZ=Asia/Shanghai date +'%Y.%m%d.%H%M')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: 整理 Release 说明
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "# ESPHome 固件"
+            echo
+            echo "- 分支：`main`"
+            echo "- Commit：`${GITHUB_SHA}`"
+            echo "- ESPHome：`${ESPHOME_VERSION}`"
+            echo "- 构建时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S UTC+8')"
+            echo
+            echo "## 文件用途"
+            echo "- `.bin`：OTA 在线升级。"
+            echo "- `.factory.bin`：首次 USB/串口烧录（仅在 ESPHome 实际生成时提供）。"
+            echo
+            echo "每个配置单独编译、单独 Artifact；全部配置成功后才发布本 Release。"
+          } > RELEASE_BODY.md
+          find out -maxdepth 1 -type f -name '*.bin' -size +0c | grep -q .
       - name: 发布固件
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.time_tag }}-${{ steps.meta.outputs.short_sha }}
-          name: ${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}
-          body: |
-            配置：${{ matrix.yaml }}
-            芯片和开发板以该 YAML 配置为准。
-            factory.bin：首次烧录。
-            ota.bin：设备已运行兼容固件时在线升级。
-          files: |
-            release/factory.bin
-            release/ota.bin
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "ESPHome 固件 | ${{ steps.version.outputs.tag }}"
+          body_path: RELEASE_BODY.md
+          draft: false
+          prerelease: false
+          files: out/*.bin
           fail_on_unmatched_files: true
-          overwrite_files: true
