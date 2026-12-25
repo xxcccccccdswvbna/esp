@@ -1,0 +1,62 @@
+name: Delete all Git tags (manual confirmation)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: '输入 DELETE-ALL-167-TAGS 才会执行删除'
+        required: true
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: delete-all-git-tags
+  cancel-in-progress: false
+
+jobs:
+  delete-tags:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify confirmation and current tag count
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRMATION" != "DELETE-ALL-167-TAGS" ]]; then
+            echo "Confirmation text did not match. Nothing was deleted." >&2
+            exit 1
+          fi
+          mapfile -t TAG_REFS < <(gh api --paginate "repos/$GITHUB_REPOSITORY/git/refs/tags" --jq '.[].ref')
+          COUNT=${#TAG_REFS[@]}
+          echo "Found $COUNT Git tags."
+          if [[ "$COUNT" -ne 167 ]]; then
+            echo "Expected exactly 167 tags; repository now has $COUNT. Aborting for safety." >&2
+            exit 1
+          fi
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "${TAG_REFS[@]}" > "$RUNNER_TEMP/tag-refs.txt"
+      - name: Delete all 167 Git tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          deleted=0
+          while IFS= read -r ref; do
+            [[ -n "$ref" ]] || continue
+            tag="${ref#refs/tags/}"
+            gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+            deleted=$((deleted + 1))
+            echo "Deleted $tag"
+          done < "$RUNNER_TEMP/tag-refs.txt"
+          echo "Successfully deleted $deleted Git tags."
+          echo "GitHub Release records and their assets are not deleted by this workflow."
+          echo "### Git tag cleanup complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deleted Git tags: $deleted" >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Releases and release assets were left unchanged." >> "$GITHUB_STEP_SUMMARY"
