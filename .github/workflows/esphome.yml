@@ -127,7 +127,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="main-v${{ github.run_number }}-$(TZ=Asia/Shanghai date +'%Y.%m%d.%H%M')"
+          TAG="${{ github.ref_name }}-v${{ github.run_number }}-$(TZ=Asia/Shanghai date +'%Y.%m%d.%H%M')"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: 整理 Release 说明
         shell: bash
@@ -152,9 +152,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: "ESPHome 固件 | ${{ steps.version.outputs.tag }}"
+          name: "${{ github.ref_name }} | ${{ github.ref_name == 'main' && '正式版' || '预发布版' }} | ${{ steps.version.outputs.tag }}"
           body_path: RELEASE_BODY.md
           draft: false
-          prerelease: false
+          prerelease: ${{ github.ref_name != 'main' }}
+          generate_release_notes: true
           files: out/*.bin
           fail_on_unmatched_files: true
