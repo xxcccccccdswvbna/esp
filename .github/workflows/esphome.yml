@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$REQUESTED_CONFIG" == "all" ]]; then
-              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
+              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
             else
               if [[ "$REQUESTED_CONFIG" == */* || "$REQUESTED_CONFIG" != *.yaml || ! -f "$REQUESTED_CONFIG" ]]; then
                 echo "配置文件不存在或路径不正确：$REQUESTED_CONFIG" >&2
@@ -52,18 +52,18 @@ jobs:
               FILES=("$REQUESTED_CONFIG")
             fi
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
+            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
           else
-            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\\n' "$f"; done | sort -u)
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
           fi
           if (( ${#FILES[@]} == 0 )); then
             echo "files=[]" >> "$GITHUB_OUTPUT"
           else
-            JSON=$(printf '%s\\n' "${FILES[@]}" | jq -R -s -c 'split("\\n") | map(select(length > 0))')
+            JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
             echo "files=$JSON" >> "$GITHUB_OUTPUT"
           fi
-          printf '本次编译配置：\\n'
-          printf '%s\\n' "${FILES[@]}"
+          printf '本次编译配置：\n'
+          printf '%s\n' "${FILES[@]}"
 
   build:
     needs: detect
@@ -107,14 +107,14 @@ jobs:
           BUILD_TIME: ${{ steps.meta.outputs.build_time }}
         run: |
           set -euo pipefail
-          python3 scripts/package_firmware.py \\
-            --config "$CONFIG" \\
-            --config-name "$CONFIG_NAME" \\
-            --version "$VERSION" \\
-            --build-time "$BUILD_TIME" \\
-            --time-tag "$TIME_TAG" \\
-            --esphome-version "$ESPHOME_VERSION" \\
-            --branch "$GITHUB_REF_NAME" \\
+          python3 scripts/package_firmware.py \
+            --config "$CONFIG" \
+            --config-name "$CONFIG_NAME" \
+            --version "$VERSION" \
+            --build-time "$BUILD_TIME" \
+            --time-tag "$TIME_TAG" \
+            --esphome-version "$ESPHOME_VERSION" \
+            --branch "$GITHUB_REF_NAME" \
             --commit "$GITHUB_SHA"
           test -s release/factory.bin
           test -s release/ota.bin
