@@ -1,0 +1,459 @@
+esphome:
+  name: ee
+  friendly_name: 邦讯
+
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          if (id(wifi_mode) == 1) {
+            id(wifi_led).turn_on();
+          } else {
+            id(wifi_led).turn_off();
+          }
+
+esp8266:
+  board: esp01_1m
+
+preferences:
+  flash_write_interval: 10min
+
+logger:
+  level: INFO
+
+api:
+
+ota:
+  - platform: esphome
+    password: "chen1122"
+
+web_server:
+  port: 80
+  version: 2
+  local: true
+
+wifi:
+  ssid: "CC"
+  password: "chen1122"
+  min_auth_mode: WPA2
+  reboot_timeout: 0s
+  fast_connect: true
+  output_power: 17.0dBm
+
+  ap:
+    ssid: "EE-Setup"
+    password: "12345678"
+
+  on_connect:
+    then:
+      - if:
+          condition:
+            lambda: 'return id(wifi_mode) == 0;'
+          then:
+            - switch.turn_off: wifi_led
+
+  on_disconnect:
+    then:
+      - if:
+          condition:
+            lambda: 'return id(wifi_mode) == 0;'
+          then:
+            - switch.turn_off: wifi_led
+
+captive_portal:
+
+time:
+  - platform: sntp
+    id: system_time
+    timezone: Asia/Shanghai
+    servers:
+      - ntp.aliyun.com
+      - ntp1.aliyun.com
+      - pool.ntp.org
+
+globals:
+  - id: wifi_mode
+    type: int
+    restore_value: yes
+    initial_value: '0'
+
+  - id: wifi_led_blink
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: countdown_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: countdown_target
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  - id: countdown_action
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: daily_enabled
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+
+  - id: daily_on_hour
+    type: int
+    restore_value: yes
+    initial_value: '7'
+
+  - id: daily_on_minute
+    type: int
+    restore_value: yes
+    initial_value: '0'
+
+  - id: daily_off_hour
+    type: int
+    restore_value: yes
+    initial_value: '23'
+
+  - id: daily_off_minute
+    type: int
+    restore_value: yes
+    initial_value: '0'
+
+  - id: last_daily_minute
+    type: int
+    restore_value: no
+    initial_value: '-1'
+
+mqtt:
+  broker: bemfa.com
+  port: 9501
+  username: "97109945d7e24559b3e4ca7a1f8ef160"
+  password: "97109945d7e24559b3e4ca7a1f8ef160"
+  client_id: "97109945d7e24559b3e4ca7a1f8ef160"
+  keepalive: 30s
+  discovery: false
+
+  birth_message:
+  will_message:
+
+  on_connect:
+    then:
+      - if:
+          condition:
+            switch.is_on: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "on"
+      - if:
+          condition:
+            switch.is_off: relay
+          then:
+            - mqtt.publish:
+                topic: plug001/up
+                payload: "off"
+
+  on_message:
+    - topic: plug001
+      then:
+        - lambda: |-
+            if (x == "on" || x == "ON" || x == "1") {
+              id(relay).turn_on();
+            } else if (x == "off" || x == "OFF" || x == "0") {
+              id(relay).turn_off();
+            }
+
+binary_sensor:
+  - platform: gpio
+    id: button_input
+    internal: true
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+    filters:
+      - invert:
+      - delayed_on: 100ms
+      - delayed_off: 100ms
+    on_press:
+      - switch.toggle: relay
+
+switch:
+  - platform: gpio
+    id: relay
+    name: "插座开关"
+    pin: GPIO15
+
+    on_turn_on:
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "on"
+
+    on_turn_off:
+      - mqtt.publish:
+          topic: plug001/set
+          payload: "off"
+
+  - platform: gpio
+    id: relay_led
+    name: "继电器指示灯"
+    pin:
+      number: GPIO12
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+  - platform: gpio
+    id: wifi_led
+    internal: true
+    pin:
+      number: GPIO13
+      inverted: true
+
+  - platform: template
+    id: daily_timer_switch
+    name: "每日定时启用"
+    lambda: |-
+      return id(daily_enabled);
+    turn_on_action:
+      - lambda: |-
+          id(daily_enabled) = true;
+    turn_off_action:
+      - lambda: |-
+          id(daily_enabled) = false;
+    optimistic: false
+    restore_mode: RESTORE_DEFAULT_OFF
+
+select:
+  - platform: template
+    id: wifi_led_mode
+    name: "WiFi指示灯模式"
+    options:
+      - "自动"
+      - "常亮"
+      - "关闭"
+    initial_option: "自动"
+    optimistic: true
+    restore_value: false
+
+    set_action:
+      - lambda: |-
+          if (x == "自动") {
+            id(wifi_mode) = 0;
+            id(wifi_led_blink) = false;
+            id(wifi_led).turn_off();
+          } else if (x == "常亮") {
+            id(wifi_mode) = 1;
+            id(wifi_led_blink) = false;
+            id(wifi_led).turn_on();
+          } else {
+            id(wifi_mode) = 2;
+            id(wifi_led_blink) = false;
+            id(wifi_led).turn_off();
+          }
+
+number:
+  - platform: template
+    name: "倒计时开启分钟"
+    id: timer_on_minutes
+    min_value: 1
+    max_value: 1440
+    step: 1
+    initial_value: 30
+    optimistic: true
+    unit_of_measurement: min
+    mode: box
+
+    set_action:
+      - lambda: |-
+          id(countdown_target) = millis() / 1000 + (uint32_t)(x * 60);
+          id(countdown_action) = true;
+          id(countdown_active) = true;
+
+  - platform: template
+    name: "倒计时关闭分钟"
+    id: timer_off_minutes
+    min_value: 1
+    max_value: 1440
+    step: 1
+    initial_value: 30
+    optimistic: true
+    unit_of_measurement: min
+    mode: box
+
+    set_action:
+      - lambda: |-
+          id(countdown_target) = millis() / 1000 + (uint32_t)(x * 60);
+          id(countdown_action) = false;
+          id(countdown_active) = true;
+
+  - platform: template
+    name: "每日开启小时"
+    id: daily_on_hour_number
+    min_value: 0
+    max_value: 23
+    step: 1
+    initial_value: 7
+    optimistic: true
+    mode: box
+    set_action:
+      - lambda: |-
+          id(daily_on_hour) = (int)x;
+
+  - platform: template
+    name: "每日开启分钟"
+    id: daily_on_minute_number
+    min_value: 0
+    max_value: 59
+    step: 1
+    initial_value: 0
+    optimistic: true
+    mode: box
+    set_action:
+      - lambda: |-
+          id(daily_on_minute) = (int)x;
+
+  - platform: template
+    name: "每日关闭小时"
+    id: daily_off_hour_number
+    min_value: 0
+    max_value: 23
+    step: 1
+    initial_value: 23
+    optimistic: true
+    mode: box
+    set_action:
+      - lambda: |-
+          id(daily_off_hour) = (int)x;
+
+  - platform: template
+    name: "每日关闭分钟"
+    id: daily_off_minute_number
+    min_value: 0
+    max_value: 59
+    step: 1
+    initial_value: 0
+    optimistic: true
+    mode: box
+    set_action:
+      - lambda: |-
+          id(daily_off_minute) = (int)x;
+
+button:
+  - platform: template
+    name: "取消倒计时"
+    on_press:
+      - lambda: |-
+          id(countdown_active) = false;
+
+  - platform: restart
+    name: "重启设备"
+
+sensor:
+  - platform: wifi_signal
+    id: wifi_db
+    name: "WiFi信号强度1"
+    update_interval: 60s
+
+  - platform: template
+    name: "WiFi信号质量2"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      float x = id(wifi_db).state;
+      if (isnan(x)) return NAN;
+      if (x <= -100) return 0;
+      if (x >= -50) return 100;
+      return 2.0f * (x + 100.0f);
+
+  - platform: template
+    name: "剩余内存3"
+    unit_of_measurement: "B"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      return ESP.getFreeHeap();
+
+  - platform: uptime
+    id: uptime_sensor
+    name: "运行时长4"
+    update_interval: 60s
+
+  - platform: template
+    name: "倒计时剩余秒数"
+    id: countdown_remaining
+    unit_of_measurement: s
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      if (!id(countdown_active)) return 0;
+      uint32_t now = millis() / 1000;
+      if ((int32_t)(id(countdown_target) - now) <= 0) return 0;
+      return id(countdown_target) - now;
+
+interval:
+  - interval: 500ms
+    then:
+      - if:
+          condition:
+            lambda: 'return id(wifi_mode) == 0;'
+          then:
+            - if:
+                condition:
+                  wifi.connected
+                then:
+                  - switch.turn_off: wifi_led
+                  - lambda: |-
+                      id(wifi_led_blink) = false;
+                else:
+                  - lambda: |-
+                      id(wifi_led_blink) = !id(wifi_led_blink);
+                  - if:
+                      condition:
+                        lambda: 'return id(wifi_led_blink);'
+                    then:
+                      - switch.turn_on: wifi_led
+                    else:
+                      - switch.turn_off: wifi_led
+
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(countdown_active) &&
+                (int32_t)(millis() / 1000 - id(countdown_target)) >= 0;
+          then:
+            - lambda: |-
+                id(countdown_active) = false;
+            - if:
+                condition:
+                  lambda: 'return id(countdown_action);'
+                then:
+                  - switch.turn_on: relay
+                else:
+                  - switch.turn_off: relay
+
+      - if:
+          condition:
+            lambda: |-
+              auto now = id(system_time).now();
+              return id(daily_enabled) && now.is_valid() &&
+                (now.hour == id(daily_on_hour) &&
+                 now.minute == id(daily_on_minute) ||
+                 now.hour == id(daily_off_hour) &&
+                 now.minute == id(daily_off_minute)) &&
+                id(last_daily_minute) != now.hour * 60 + now.minute;
+          then:
+            - lambda: |-
+                auto now = id(system_time).now();
+                id(last_daily_minute) = now.hour * 60 + now.minute;
+                if (now.hour == id(daily_on_hour) &&
+                    now.minute == id(daily_on_minute)) {
+                  id(relay).turn_on();
+                } else if (now.hour == id(daily_off_hour) &&
+                           now.minute == id(daily_off_minute)) {
+                  id(relay).turn_off();
+                }
