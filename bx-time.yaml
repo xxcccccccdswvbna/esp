@@ -411,13 +411,11 @@ interval:
                 else:
                   - lambda: |-
                       id(wifi_led_blink) = !id(wifi_led_blink);
-                  - if:
-                      condition:
-                        lambda: 'return id(wifi_led_blink);'
-                    then:
-                      - switch.turn_on: wifi_led
-                    else:
-                      - switch.turn_off: wifi_led
+                      if (id(wifi_led_blink)) {
+                        id(wifi_led).turn_on();
+                      } else {
+                        id(wifi_led).turn_off();
+                      }
 
   - interval: 1s
     then:
