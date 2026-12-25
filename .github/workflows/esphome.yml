@@ -4,13 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       config:
-        description: "指定要编译的 YAML 文件；all 表示全部配置"
+        description: "输入 bx.yaml、bx-time.yaml 或 all"
         required: true
         type: string
         default: "all"
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "*.yaml"
       - "scripts/package_firmware.py"
@@ -32,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Detect root ESPHome configurations
+      - name: 选择需要编译的配置
         id: changed
         shell: bash
         env:
@@ -44,27 +43,27 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$REQUESTED_CONFIG" == "all" ]]; then
-              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
+              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
             else
               if [[ "$REQUESTED_CONFIG" == */* || "$REQUESTED_CONFIG" != *.yaml || ! -f "$REQUESTED_CONFIG" ]]; then
-                echo "Invalid root YAML configuration: $REQUESTED_CONFIG" >&2
+                echo "配置文件不存在或路径不正确：$REQUESTED_CONFIG" >&2
                 exit 1
               fi
               FILES=("$REQUESTED_CONFIG")
             fi
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
+            mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\\n' | sort)
           else
-            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\\n' "$f"; done | sort -u)
           fi
           if (( ${#FILES[@]} == 0 )); then
             echo "files=[]" >> "$GITHUB_OUTPUT"
           else
-            JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            JSON=$(printf '%s\\n' "${FILES[@]}" | jq -R -s -c 'split("\\n") | map(select(length > 0))')
             echo "files=$JSON" >> "$GITHUB_OUTPUT"
           fi
-          echo "Selected root configurations:"
-          printf '%s\n' "${FILES[@]}"
+          printf '本次编译配置：\\n'
+          printf '%s\\n' "${FILES[@]}"
 
   build:
     needs: detect
@@ -77,7 +76,7 @@ jobs:
         yaml: ${{ fromJson(needs.detect.outputs.files) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Generate build metadata
+      - name: 生成版本信息
         id: meta
         shell: bash
         env:
@@ -87,69 +86,60 @@ jobs:
           NAME="${CONFIG%.yaml}"
           BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
           TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-          SHORT_SHA="${GITHUB_SHA:0:7}"
           VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
           echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Build metadata"
-            echo "- Configuration: $CONFIG"
-            echo "- Firmware version: $VERSION"
-            echo "- Build time: $BUILD_TIME"
-            echo "- Time zone: Asia/Shanghai (UTC+08:00)"
-            echo "- ESPHome: $ESPHOME_VERSION"
-            echo "- Branch: $GITHUB_REF_NAME"
-            echo "- Commit: $GITHUB_SHA"
-            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Compile ESPHome
-        id: compile
+          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - name: 编译 ESPHome
         uses: esphome/build-action@v7.0.0
         with:
           yaml-file: ${{ matrix.yaml }}
           version: ${{ env.ESPHOME_VERSION }}
-      - name: Deduplicate firmware and generate usage manifest
+      - name: 整理首次烧录和 OTA 固件
         shell: bash
         env:
+          CONFIG: ${{ matrix.yaml }}
           CONFIG_NAME: ${{ steps.meta.outputs.name }}
           VERSION: ${{ steps.meta.outputs.version }}
           TIME_TAG: ${{ steps.meta.outputs.time_tag }}
           BUILD_TIME: ${{ steps.meta.outputs.build_time }}
-          CONFIG: ${{ matrix.yaml }}
         run: |
           set -euo pipefail
-          python3 scripts/package_firmware.py \
-            --config "$CONFIG" \
-            --config-name "$CONFIG_NAME" \
-            --version "$VERSION" \
-            --build-time "$BUILD_TIME" \
-            --time-tag "$TIME_TAG" \
-            --esphome-version "$ESPHOME_VERSION" \
-            --branch "$GITHUB_REF_NAME" \
+          python3 scripts/package_firmware.py \\
+            --config "$CONFIG" \\
+            --config-name "$CONFIG_NAME" \\
+            --version "$VERSION" \\
+            --build-time "$BUILD_TIME" \\
+            --time-tag "$TIME_TAG" \\
+            --esphome-version "$ESPHOME_VERSION" \\
+            --branch "$GITHUB_REF_NAME" \\
             --commit "$GITHUB_SHA"
-          cat release/FIRMWARE-MANIFEST.md >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Final firmware files:" >> "$GITHUB_STEP_SUMMARY"
-          find release -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
-      - name: Upload firmware artifact
+          test -s release/factory.bin
+          test -s release/ota.bin
+          test "$(find release -maxdepth 1 -type f | wc -l)" -eq 2
+      - name: 上传两个固件文件
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
-          path: release/*
+          name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}
+          path: |
+            release/factory.bin
+            release/ota.bin
           if-no-files-found: error
           retention-days: 30
-      - name: Publish one Release per configuration
+      - name: 发布固件
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.time_tag }}-${{ steps.meta.outputs.short_sha }}
           name: ${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}
-          body_path: release/FIRMWARE-MANIFEST.md
+          body: |
+            配置：${{ matrix.yaml }}
+            芯片和开发板以该 YAML 配置为准。
+            factory.bin：首次烧录。
+            ota.bin：设备已运行兼容固件时在线升级。
           files: |
-            release/*.bin
-            release/FIRMWARE-MANIFEST.md
-            release/BUILD-INFO.txt
+            release/factory.bin
+            release/ota.bin
           fail_on_unmatched_files: true
           overwrite_files: true
