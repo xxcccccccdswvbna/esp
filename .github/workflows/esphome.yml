@@ -24,7 +24,7 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     outputs:
-      files: \${{ steps.changed.outputs.files }}
+      files: ${{ steps.changed.outputs.files }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,9 +33,9 @@ jobs:
         id: changed
         shell: bash
         env:
-          EVENT_NAME: \${{ github.event_name }}
-          BEFORE: \${{ github.event.before }}
-          SHA: \${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" || "$BEFORE" =~ ^0+$ ]]; then
@@ -47,14 +47,14 @@ jobs:
               | grep -vE '^(\.github/|docs/|scripts/)' \
               | while IFS= read -r file; do [[ -f "$file" ]] && echo "$file"; done)
           fi
-          if (( \${#FILES[@]} == 0 )); then
+          if (( ${#FILES[@]} == 0 )); then
             echo "本次没有需要编译的 ESPHome YAML，结束。"
             echo "files=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          JSON=$(printf '%s\n' "\${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "files=$JSON" >> "$GITHUB_OUTPUT"
-          printf '本次待编译配置：\n%s\n' "\${FILES[@]}"
+          printf '本次待编译配置：\n%s\n' "${FILES[@]}"
 
   build:
     needs: detect
@@ -64,7 +64,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        yaml: \${{ fromJson(needs.detect.outputs.files) }}
+        yaml: ${{ fromJson(needs.detect.outputs.files) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,16 +72,16 @@ jobs:
         id: version
         shell: bash
         env:
-          CONFIG: \${{ matrix.yaml }}
+          CONFIG: ${{ matrix.yaml }}
         run: |
           set -euo pipefail
           NAME="$(basename "$CONFIG")"
-          NAME="\${NAME%.*}"
+          NAME="${NAME%.*}"
           BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')
           TIME_TAG=$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')
-          SHORT_SHA="\${GITHUB_SHA:0:7}"
-          VERSION="\${FIRMWARE_VERSION}.\${GITHUB_RUN_NUMBER}"
-          FULL_VERSION="\${VERSION}-build.\${GITHUB_RUN_NUMBER}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          VERSION="${FIRMWARE_VERSION}.${GITHUB_RUN_NUMBER}"
+          FULL_VERSION="${VERSION}-build.${GITHUB_RUN_NUMBER}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
           echo "time_tag=$TIME_TAG" >> "$GITHUB_OUTPUT"
@@ -100,30 +100,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: \${{ runner.os }}-platformio-\${{ env.ESPHOME_VERSION }}-\${{ hashFiles(matrix.yaml) }}
+          key: ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-${{ hashFiles(matrix.yaml) }}
           restore-keys: |
-            \${{ runner.os }}-platformio-\${{ env.ESPHOME_VERSION }}-
+            ${{ runner.os }}-platformio-${{ env.ESPHOME_VERSION }}-
 
       - name: 编译 ESPHome
         id: build_firmware
         uses: esphome/build-action@v7.0.0
         with:
-          yaml-file: \${{ matrix.yaml }}
-          version: \${{ env.ESPHOME_VERSION }}
+          yaml-file: ${{ matrix.yaml }}
+          version: ${{ env.ESPHOME_VERSION }}
           substitutions: |
-            firmware_version=\${{ steps.version.outputs.version }}
-            build_time=\${{ steps.version.outputs.build_time }}
-            git_commit=\${{ steps.version.outputs.short_sha }}
+            firmware_version=${{ steps.version.outputs.version }}
+            build_time=${{ steps.version.outputs.build_time }}
+            git_commit=${{ steps.version.outputs.short_sha }}
 
       - name: SHA256 去重、识别用途并生成固件说明
         shell: bash
         env:
-          CONFIG: \${{ matrix.yaml }}
-          CONFIG_NAME: \${{ steps.version.outputs.name }}
-          VERSION: \${{ steps.version.outputs.version }}
-          BUILD_TIME: \${{ steps.version.outputs.build_time }}
-          TIME_TAG: \${{ steps.version.outputs.time_tag }}
-          ESPHOME_VERSION: \${{ env.ESPHOME_VERSION }}
+          CONFIG: ${{ matrix.yaml }}
+          CONFIG_NAME: ${{ steps.version.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_TIME: ${{ steps.version.outputs.build_time }}
+          TIME_TAG: ${{ steps.version.outputs.time_tag }}
+          ESPHOME_VERSION: ${{ env.ESPHOME_VERSION }}
         run: |
           set -euo pipefail
           python3 scripts/package_firmware.py \
@@ -143,7 +143,7 @@ jobs:
       - name: 上传构建产物（固件 + 说明）
         uses: actions/upload-artifact@v4
         with:
-          name: \${{ steps.version.outputs.name }}-\${{ steps.version.outputs.version }}-\${{ steps.version.outputs.short_sha }}
+          name: ${{ steps.version.outputs.name }}-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short_sha }}
           path: release/*
           if-no-files-found: error
           retention-days: 30
@@ -151,8 +151,8 @@ jobs:
       - name: 发布 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.version.outputs.name }}-\${{ steps.version.outputs.version }}-\${{ steps.version.outputs.short_sha }}
-          name: \${{ steps.version.outputs.name }} \${{ steps.version.outputs.version }}
+          tag_name: ${{ steps.version.outputs.name }}-${{ steps.version.outputs.version }}-${{ steps.version.outputs.short_sha }}
+          name: ${{ steps.version.outputs.name }} ${{ steps.version.outputs.version }}
           body_path: release/FIRMWARE-MANIFEST.md
           files: |
             release/*.bin
