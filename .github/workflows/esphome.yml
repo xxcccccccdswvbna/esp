@@ -86,13 +86,15 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          mapfile -t OTA_FILES < <(find .esphome/build -type f -path '*/.pioenvs/*/firmware.bin' -size +0c)
-          if (( ${#OTA_FILES[@]} != 1 )); then
-            echo "ERROR: 预期找到一个 firmware.bin，实际找到 ${#OTA_FILES[@]} 个"
-            printf '%s\n' "${OTA_FILES[@]}"
+          # Arduino uses firmware.bin; ESP-IDF uses firmware.ota.bin.
+          mapfile -t OTA_FILES < <(find .esphome/build -type f \( -name 'firmware.bin' -o -name 'firmware.ota.bin' \) -size +0c | sort)
+          if (( \${#OTA_FILES[@]} != 1 )); then
+            echo "ERROR: 预期找到一个 OTA 固件，实际找到 \${#OTA_FILES[@]} 个"
+            printf '%s\n' "\${OTA_FILES[@]}"
+            find .esphome/build -type f -name '*.bin' -size +0c -print
             exit 1
           fi
-          BUILD_DIR="$(dirname "${OTA_FILES[0]}")"
+          BUILD_DIR="$(dirname "\${OTA_FILES[0]}")"
           mkdir -p out
           cp "${OTA_FILES[0]}" "out/${LABEL}-r${RUN_NUMBER}.bin"
           if [[ -s "$BUILD_DIR/firmware.factory.bin" ]]; then
