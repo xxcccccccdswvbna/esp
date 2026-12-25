@@ -92,10 +92,6 @@ jobs:
         with:
           yaml-file: ${{ matrix.config }}
           version: ${{ env.ESPHOME_VERSION }}
-          substitutions: |
-            firmware_version=${{ steps.meta.outputs.version }}
-            build_time=${{ steps.meta.outputs.build_time }}
-            git_commit=${{ steps.meta.outputs.short_sha }}
 
       - name: SHA256 去重、识别用途并生成固件说明
         id: package
