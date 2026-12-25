@@ -110,10 +110,6 @@ jobs:
         with:
           yaml-file: ${{ matrix.yaml }}
           version: ${{ env.ESPHOME_VERSION }}
-          substitutions: |
-            firmware_version=${{ steps.version.outputs.version }}
-            build_time=${{ steps.version.outputs.build_time }}
-            git_commit=${{ steps.version.outputs.short_sha }}
 
       - name: SHA256 去重、识别用途并生成固件说明
         shell: bash
