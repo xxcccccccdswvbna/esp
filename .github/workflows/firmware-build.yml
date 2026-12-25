@@ -53,30 +53,31 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$REQUESTED_CONFIG" == "all" ]]; then
-              mapfile -t FILES < <(find . -maxdepth 1 -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -printf '%f\\n' | sort)
+              mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
             else
               [[ -f "$REQUESTED_CONFIG" ]] || { echo "配置文件不存在：$REQUESTED_CONFIG" >&2; exit 1; }
               FILES=("$REQUESTED_CONFIG")
             fi
           elif [[ "$BEFORE" =~ ^0+$ ]]; then
-            mapfile -t FILES < <(find . -maxdepth 1 -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -printf '%f\\n' | sort)
+            mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
           else
-            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' '*.yml' \\
-              | grep -vE '/' \\
-              | while IFS= read -r file; do [[ -f "$file" ]] && printf '%s\\n' "$file"; done \\
+            mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' '*.yml' \
+              | grep -vE '/' \
+              | while IFS= read -r file; do [[ -f "$file" ]] && printf '%s\n' "$file"; done \
               | sort -u)
           fi
-          JSON=$(printf '%s\\n' "${FILES[@]}" | jq -R -s -c 'split("\\n") | map(select(length > 0))')
+          JSON=$(printf '%s\n' "${FILES[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
           echo "configs=$JSON" >> "$GITHUB_OUTPUT"
           if (( ${#FILES[@]} == 0 )); then
             echo "本次没有修改 ESPHome YAML，不启动固件编译。"
           else
             echo "本次只编译以下变更配置："
-            printf ' - %s\\n' "${FILES[@]}"
+            printf ' - %s\n' "${FILES[@]}"
           fi
 
   build:
     needs: detect
+    if: needs.detect.outputs.configs != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
