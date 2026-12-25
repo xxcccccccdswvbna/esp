@@ -62,7 +62,7 @@ jobs:
             mapfile -t FILES < <(find . -maxdepth 1 -type f \( -iname '*.yaml' -o -iname '*.yml' \) -printf '%f\n' | sort)
           else
             mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' '*.yml' \
-              | grep -vE '/' \
+              | awk 'index($0, "/") == 0' \
               | while IFS= read -r file; do [[ -f "$file" ]] && printf '%s\n' "$file"; done \
               | sort -u)
           fi
