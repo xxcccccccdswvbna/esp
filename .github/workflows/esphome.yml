@@ -2,11 +2,18 @@ name: ESPHome Build and Release
 
 on:
   workflow_dispatch:
+    inputs:
+      config:
+        description: "指定要编译的 YAML 文件；all 表示全部配置"
+        required: true
+        type: string
+        default: "all"
   push:
     branches:
       - main
     paths:
       - "*.yaml"
+      - "scripts/package_firmware.py"
 
 permissions:
   contents: write
@@ -32,9 +39,20 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
+          REQUESTED_CONFIG: ${{ inputs.config }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$BEFORE" =~ ^0+$ ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$REQUESTED_CONFIG" == "all" ]]; then
+              mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
+            else
+              if [[ "$REQUESTED_CONFIG" == */* || "$REQUESTED_CONFIG" != *.yaml || ! -f "$REQUESTED_CONFIG" ]]; then
+                echo "Invalid root YAML configuration: $REQUESTED_CONFIG" >&2
+                exit 1
+              fi
+              FILES=("$REQUESTED_CONFIG")
+            fi
+          elif [[ "$BEFORE" =~ ^0+$ ]]; then
             mapfile -t FILES < <(find . -maxdepth 1 -type f -name "*.yaml" -printf '%f\n' | sort)
           else
             mapfile -t FILES < <(git diff --name-only "$BEFORE" "$SHA" -- '*.yaml' | awk -F/ 'NF == 1 && $0 ~ /\.yaml$/ {print}' | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done | sort -u)
@@ -93,41 +111,29 @@ jobs:
         with:
           yaml-file: ${{ matrix.yaml }}
           version: ${{ env.ESPHOME_VERSION }}
-      - name: Package firmware and metadata
+      - name: Deduplicate firmware and generate usage manifest
         shell: bash
         env:
           CONFIG_NAME: ${{ steps.meta.outputs.name }}
           VERSION: ${{ steps.meta.outputs.version }}
           TIME_TAG: ${{ steps.meta.outputs.time_tag }}
           BUILD_TIME: ${{ steps.meta.outputs.build_time }}
-          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           CONFIG: ${{ matrix.yaml }}
         run: |
           set -euo pipefail
-          mkdir -p release
-          mapfile -t BINS < <(find . -type f -name '*.bin' -not -path './release/*' -not -path '*/.platformio/*' | sort)
-          if (( ${#BINS[@]} == 0 )); then
-            echo "No firmware .bin files were produced." >&2
-            exit 1
-          fi
-          for file in "${BINS[@]}"; do
-            base=$(basename "$file")
-            cp "$file" "release/${CONFIG_NAME}-v${VERSION}-${base%.bin}-${TIME_TAG}.bin"
-          done
-          cat > release/BUILD-INFO.txt <<EOF
-          Configuration: $CONFIG
-          Firmware version: $VERSION
-          Build time: $BUILD_TIME
-          Time zone: Asia/Shanghai (UTC+08:00)
-          ESPHome version: $ESPHOME_VERSION
-          Git branch: $GITHUB_REF_NAME
-          Git commit: $GITHUB_SHA
-          Git short commit: $SHORT_SHA
-          GitHub Actions run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          Binary files:
-          $(find release -maxdepth 1 -type f -name '*.bin' -printf '%f\n' | sort)
-          EOF
-          ls -lh release
+          python3 scripts/package_firmware.py \
+            --config "$CONFIG" \
+            --config-name "$CONFIG_NAME" \
+            --version "$VERSION" \
+            --build-time "$BUILD_TIME" \
+            --time-tag "$TIME_TAG" \
+            --esphome-version "$ESPHOME_VERSION" \
+            --branch "$GITHUB_REF_NAME" \
+            --commit "$GITHUB_SHA"
+          cat release/FIRMWARE-MANIFEST.md >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Final firmware files:" >> "$GITHUB_STEP_SUMMARY"
+          find release -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
@@ -140,18 +146,10 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.name }}-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.time_tag }}-${{ steps.meta.outputs.short_sha }}
           name: ${{ steps.meta.outputs.name }} v${{ steps.meta.outputs.version }}
-          body: |
-            ## Firmware build
-            - Configuration: ${{ matrix.yaml }}
-            - Version: ${{ steps.meta.outputs.version }}
-            - Build time: ${{ steps.meta.outputs.build_time }}
-            - Time zone: Asia/Shanghai (UTC+08:00)
-            - ESPHome: ${{ env.ESPHOME_VERSION }}
-            - Branch: ${{ github.ref_name }}
-            - Commit: ${{ github.sha }}
-            - GitHub Actions run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            Firmware binaries are attached with their original ESPHome output type.
-            See BUILD-INFO.txt for the complete build record.
-          files: release/*
+          body_path: release/FIRMWARE-MANIFEST.md
+          files: |
+            release/*.bin
+            release/FIRMWARE-MANIFEST.md
+            release/BUILD-INFO.txt
           fail_on_unmatched_files: true
+          overwrite_files: true
