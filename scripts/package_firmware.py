@@ -71,11 +71,11 @@ def main():
             f"Unique BIN count after SHA256 deduplication: {len(groups)}", "", "Files:"]
     for digest, members in sorted(groups.items()):
         roles = set().union(*(classify(x.name) for x in members))
-        if roles == {"factory","ota"}:
+        if {"factory","ota"}.issubset(roles):
             role, purpose, suffix = "factory + OTA（内容完全相同）", "首次烧录与 OTA 对应同一镜像；原始文件 SHA256 相同，只保留一份。", "factory-ota-identical"
-        elif roles == {"factory"}:
+        elif "factory" in roles and "ota" not in roles:
             role, purpose, suffix = "factory", "首次烧录镜像；不是 OTA 专用文件。", "factory"
-        elif roles == {"ota"}:
+        elif "ota" in roles and "factory" not in roles:
             role, purpose, suffix = "OTA", "设备已运行兼容固件时在线升级使用；不是首次烧录文件。", "ota"
         else:
             role, purpose, suffix = "未分类原始镜像", "文件名未明确标识 factory/OTA；工作流不会猜测刷写用途。", "unclassified"
