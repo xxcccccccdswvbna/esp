@@ -1,5 +1,6 @@
 esphome:
   name: smartoutletv1
+  friendly_name: "智能插座"
   name_add_mac_suffix: true
   comment: 基于ESP32的墙壁智能插座，磁保持继电器+计量+LD2412人体存在。支持OTA与本地网页控制。
   project:
@@ -95,7 +96,7 @@ status_led:
 
 switch:
   - platform: template
-    name: "Switch"
+    name: "插座开关"
     id: outlet_switch
     device_class: outlet
     optimistic: true
@@ -112,17 +113,17 @@ switch:
       - output.turn_off: relay_a_pin_output
 
   - platform: restart
-    name: "Restart"
+    name: "重启设备"
     id: outlet_reset
 
   - platform: ld2412
-    engineering_mode: { name: "LD2412 工程模式 Eng", id: ld2412_eng_mode }
-    bluetooth: { name: "LD2412 蓝牙控制 BT", id: ld2412_bluetooth }
+    engineering_mode: { name: "雷达工程模式", id: ld2412_eng_mode }
+    bluetooth: { name: "雷达蓝牙控制", id: ld2412_bluetooth }
 
 binary_sensor:
   - platform: gpio
     pin: { number: $button_pin, inverted: true, mode: { input: true, pullup: true } }
-    name: "button"
+    name: "物理按键"
     internal: true
     on_click:
       - min_length: 50ms
@@ -132,27 +133,27 @@ binary_sensor:
     on_multi_click:
       - timing: [ON for at least 10s]
         then:
-          - logger.log: { level: INFO, format: "FACTORY RESET" }
+          - logger.log: { level: INFO, format: "恢复出厂设置" }
           - button.press: btn_factory_reset
 
   - platform: ld2412
     has_target:
-      name: "LD2412 有人 Target"
+      name: "是否有人"
       id: ld2412_target
       on_press:
         - lambda: 'id(last_absence_seconds) = id(current_absence_seconds);'
       on_release:
         - lambda: 'id(last_presence_seconds) = id(current_presence_seconds);'
-    has_moving_target: { name: "LD2412 微动 Moving", id: ld2412_moving }
-    has_still_target: { name: "LD2412 静止 Still", id: ld2412_still }
+    has_moving_target: { name: "检测到运动", id: ld2412_moving }
+    has_still_target: { name: "检测到静止", id: ld2412_still }
 
 sensor:
   - platform: bl0940
     uart_id: uart_bl0940
-    voltage: { name: 'Voltage', accuracy_decimals: 0 }
-    current: { name: 'Current' }
-    power: { name: 'Power', accuracy_decimals: 1 }
-    energy: { name: 'Energy', accuracy_decimals: 3, id: bl0940_energy }
+    voltage: { name: "电压", accuracy_decimals: 0 }
+    current: { name: "电流" }
+    power: { name: "实时功率", accuracy_decimals: 1 }
+    energy: { name: "累计用电量", accuracy_decimals: 3, id: bl0940_energy }
     read_command: 0x58
     write_command: 0xA8
     legacy_mode: false
@@ -161,7 +162,7 @@ sensor:
     update_interval: 1s
 
   - platform: template
-    name: "Total Daily Energy"
+    name: "今日用电量"
     id: bl0940_DailyEnergy
     device_class: energy
     accuracy_decimals: 3
@@ -175,103 +176,103 @@ sensor:
       return id(bl0940_energy).state - id(var_energy);
 
   - platform: ld2412
-    moving_distance: { name: "LD2412 运动距离 MDist", id: ld2412_moving_dist }
-    still_distance: { name: "LD2412 静止距离 SDist", id: ld2412_still_dist }
-    moving_energy: { name: "LD2412 运动能量 MEnergy", id: ld2412_moving_energy }
-    still_energy: { name: "LD2412 静止能量 SEnergy", id: ld2412_still_energy }
-    detection_distance: { name: "LD2412 检测距离 Det", id: ld2412_det_dist }
-    light: { name: "LD2412 光照度 Lux", id: ld2412_light }
+    moving_distance: { name: "运动目标距离", id: ld2412_moving_dist }
+    still_distance: { name: "静止目标距离", id: ld2412_still_dist }
+    moving_energy: { name: "运动目标能量", id: ld2412_moving_energy }
+    still_energy: { name: "静止目标能量", id: ld2412_still_energy }
+    detection_distance: { name: "雷达检测距离", id: ld2412_det_dist }
+    light: { name: "环境光照度", id: ld2412_light }
 
   - platform: template
-    name: "当前有人时长 P_Curr"
+    name: "当前有人持续时间"
     unit_of_measurement: "s"
     accuracy_decimals: 0
     update_interval: 1s
     lambda: 'return id(current_presence_seconds);'
 
   - platform: template
-    name: "上次有人时长 P_Last"
+    name: "上次有人持续时间"
     unit_of_measurement: "s"
     accuracy_decimals: 0
     update_interval: 5s
     lambda: 'return id(last_presence_seconds);'
 
   - platform: template
-    name: "当前无人时长 A_Curr"
+    name: "当前无人持续时间"
     unit_of_measurement: "s"
     accuracy_decimals: 0
     update_interval: 1s
     lambda: 'return id(current_absence_seconds);'
 
   - platform: template
-    name: "上次无人时长 A_Last"
+    name: "上次无人持续时间"
     unit_of_measurement: "s"
     accuracy_decimals: 0
     update_interval: 5s
     lambda: 'return id(last_absence_seconds);'
 
   - platform: wifi_signal
-    name: "WiFi RSSI"
+    name: "Wi-Fi 信号强度"
     update_interval: 60s
 
   - platform: internal_temperature
-    name: "ESP32 Chip Temperature"
+    name: "ESP32 芯片温度"
     unit_of_measurement: "°C"
     accuracy_decimals: 1
     update_interval: 60s
 
   - platform: uptime
-    name: "Uptime"
+    name: "累计运行时间"
     id: sensor_uptime
     update_interval: 60s
 
 number:
   - platform: bl0940
-    current_calibration: { name: Current Calibration }
-    voltage_calibration: { name: Voltage Calibration }
-    power_calibration: { name: Power Calibration }
-    energy_calibration: { name: Energy Calibration }
+    current_calibration: { name: 电流校准 }
+    voltage_calibration: { name: 电压校准 }
+    power_calibration: { name: 功率校准 }
+    energy_calibration: { name: 电量校准 }
 
   - platform: ld2412
-    timeout: { name: "LD2412 存在超时 Timeout", id: ld2412_timeout }
-    min_distance_gate: { name: "LD2412 最小距离门 MinGate", id: ld2412_min_gate }
-    max_distance_gate: { name: "LD2412 最大距离门 MaxGate", id: ld2412_max_gate }
-    light_threshold: { name: "LD2412 光照阈值 Thresh", id: ld2412_light_thresh }
+    timeout: { name: "雷达存在超时时间", id: ld2412_timeout }
+    min_distance_gate: { name: "雷达最小检测距离门", id: ld2412_min_gate }
+    max_distance_gate: { name: "雷达最大检测距离门", id: ld2412_max_gate }
+    light_threshold: { name: "雷达光照阈值", id: ld2412_light_thresh }
 
 button:
   - platform: bl0940
-    name: Reset Calibration
+    name: 重置计量校准
   - platform: factory_reset
-    name: Factory Reset
+    name: 恢复设备出厂设置
     internal: true
     id: btn_factory_reset
   - platform: ld2412
-    factory_reset: { name: "LD2412 恢复出厂 Reset", id: ld2412_factory_reset }
-    restart: { name: "LD2412 重启雷达 Restart", id: ld2412_restart }
-    query_params: { name: "LD2412 查询参数 Query", id: ld2412_query }
+    factory_reset: { name: "雷达恢复出厂设置", id: ld2412_factory_reset }
+    restart: { name: "重启人体雷达", id: ld2412_restart }
+    query_params: { name: "查询雷达参数", id: ld2412_query }
 
 text_sensor:
   - platform: ld2412
-    version: { name: "LD2412 固件版本 Ver", id: ld2412_version }
-    mac_address: { name: "LD2412 MAC地址 MAC", id: ld2412_mac }
+    version: { name: "雷达固件版本", id: ld2412_version }
+    mac_address: { name: "雷达 MAC 地址", id: ld2412_mac }
 
   - platform: version
-    name: "ESPHome Version"
+    name: "ESPHome 固件版本"
 
   # WiFi 信息
   - platform: wifi_info
     ip_address:
-      name: "IP Address"
+      name: "设备 IP 地址"
     ssid:
-      name: "Connected SSID"
+      name: "已连接 Wi-Fi 名称"
     bssid:
-      name: "Connected BSSID"
+      name: "Wi-Fi 接入点 BSSID"
     mac_address:
-      name: "MAC Address"
+      name: "设备 MAC 地址"
 
   # 开机时长文本
   - platform: template
-    name: "Uptime Human"
+    name: "累计运行时长"
     id: uptime_human
     update_interval: 60s
     lambda: |-
@@ -314,7 +315,7 @@ interval:
           condition:
             lambda: 'return isnan(id(ld2412_det_dist).state);'
           then:
-            - logger.log: "LD2412 Restart"
+            - logger.log: "重启人体雷达"
             - button.press: ld2412_restart
 
 # Build validation: 2026-12-25
